@@ -9,7 +9,7 @@ import { realConfig, realHowTo, publicInfo, mintRealToken, holdToken, callGatewa
 import { connectionSource, formDefaults, saveConnection, forgetConnection, secretHint, savedSecret } from './realStore.js';
 import { mockTrace, realTrace, realFailureTrace } from './trace.js';
 import { recordMint, recordGatewayReply, recordGatewayNoReply, stepFrom, recordFor, hasRun, validRunId, clearRuns } from './runLog.js';
-import { install as installNetguard, report as netguardReport, assertMockZeroOutbound } from './netguard.js';
+import { install as installNetguard, report as netguardReport, assertMockZeroOutbound, runTagged } from './netguard.js';
 import { listDiagrams, getDiagram } from './diagrams.js';
 import { callUpstream } from './upstream.js';
 import { directCall, DIRECT_ONLY_TOOLS } from './directDoor.js';
@@ -103,12 +103,11 @@ export function createApp() {
       const bad = cfg.missing.length ? `Fill in ${cfg.missing.map(k => FIELD[k]).join(', ')}.` : cfg.invalid.every(k => FIELD[k]) ? `${cfg.invalid.map(k => FIELD[k]).join(' and ')} must be an https URL.` : realHowTo(cfg);
       return jsonError(res, 'bad_connection', bad, 400);
     }
-    // The check is a real outbound call: run it as Real, so it never counts against Mock's zero-outbound proof.
-    const before = getMode();
-    setMode('real');
-    try { await mintRealToken(cfg); } catch (e) {
+    // The check is a real outbound call: tag it Real for netguard, so it never counts against Mock's zero-outbound proof.
+    // The process-wide mode is not touched: other requests and the page's own mode choice keep reading it.
+    try { await runTagged('real', () => mintRealToken(cfg)); } catch (e) {
       return jsonError(res, e.code || 'idp_error', e.message, e.code === 'idp_refused' ? 401 : 502);
-    } finally { setMode(before); }
+    }
     const saved = saveConnection(values);
     res.json({ ok: true, persisted: saved.persisted, real: publicInfo(realConfig()) });
   });
@@ -247,6 +246,14 @@ export function createApp() {
   const dist = path.join(__dirname, '../../web/dist');
   app.use(express.static(dist));
   app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(dist, 'index.html')));
+
+  // A request the parser or a route could not handle is a short JSON error, never Express's HTML page with a stack trace.
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    const bad = err.type === 'entity.parse.failed';
+    const status = bad ? 400 : err.status >= 400 && err.status < 500 ? err.status : 500;
+    res.status(status).json({ error: bad ? 'bad_json' : 'request_error', message: bad ? 'The request body is not valid JSON.' : status === 500 ? 'The server could not handle that request.' : 'The request could not be read.' });
+  });
 
   return app;
 }

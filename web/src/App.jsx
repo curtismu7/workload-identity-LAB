@@ -54,10 +54,10 @@ const DirectWhoamiPane = ({ response }) => {
   return <JsonPane value={backendClaims.receivedClaims || backendClaims} testId="direct-whoami-claims" label="what the direct backend received" hot={CLAIMS_HOT} />;
 };
 
-// The Real-or-mock modal's lines (replaces the old simulation banner). REAL names the real hosts, as the banner did.
+// The Real-or-mock modal's lines. REAL names the real hosts and what stays simulated: the Direct path is mock-only, and the real gateway's per-check breakdown is inferred (server/src/trace.js), not read from its logs.
 export const modeLines = (info) => ({
   mock: 'The IdP, gateway and MCP backend on this page are in-process mocks; no real system is called. Mock-issued tokens are labelled.',
-  real: `The token is minted by ${info?.real?.pfHost || 'PingFederate'} and every call goes to the Privilege gateway at ${info?.real?.gatewayHost || 'the configured host'}. The client secret stays on the server and is never sent to the browser.`,
+  real: `The token is minted by ${info?.real?.pfHost || 'PingFederate'} and every gateway call goes to the Privilege gateway at ${info?.real?.gatewayHost || 'the configured host'}. The client secret stays on the server and is never sent to the browser; the Direct path is mock-only, and the gateway's checks are inferred from its replies, not read from its logs.`,
 });
 
 export default function App() {
@@ -647,7 +647,7 @@ export default function App() {
           </div>
         </section>
       </main>
-      <ModeModal key="mode-modal" mode={mode} lines={modeLines(info)} suppress={!info} storageKey="wi-mode" />
+      <ModeModal key="mode-modal" mode={info?.source ? mode : null} lines={modeLines(info)} suppress={!info} storageKey="wi-mode" />
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talkSteps} />
     </>
   );

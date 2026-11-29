@@ -1,4 +1,4 @@
-// The Real-or-mock modal replaces the old simulation banner: MOCK or REAL with this lab's own line, held until /api/info answers, and back on a mode switch.
+// The Real-or-mock modal: MOCK or REAL with this lab's own line, held until /api/info answers (and never shown if it fails), and back on a mode switch.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('Real-or-mock modal', () => {
-  it('Mock: says MOCK with the old banner facts (in-process mocks, no real system called, tokens labelled) and Got it closes it', async () => {
+  it('Mock: says MOCK with the lab facts (in-process mocks, no real system called, tokens labelled) and Got it closes it', async () => {
     render(<App />);
     const modal = await screen.findByTestId('mode-modal');
     expect(modal).toHaveAttribute('data-mode', 'mock');
@@ -39,8 +39,11 @@ describe('Real-or-mock modal', () => {
     const modal = await screen.findByTestId('mode-modal');
     expect(modal).toHaveAttribute('data-mode', 'real');
     expect(modal.textContent).toMatch(/^REAL/);
-    expect(modal).toHaveTextContent('The token is minted by pf.example.com and every call goes to the Privilege gateway at gw.example.com.');
-    expect(modal).toHaveTextContent('The client secret stays on the server and is never sent to the browser.');
+    expect(modal).toHaveTextContent('The token is minted by pf.example.com and every gateway call goes to the Privilege gateway at gw.example.com.');
+    expect(modal).toHaveTextContent('The client secret stays on the server and is never sent to the browser');
+    // What stays simulated in Real: the Direct path is mock-only (the server answers 409), and the gateway's per-check breakdown is inferred
+    expect(modal).toHaveTextContent('the Direct path is mock-only');
+    expect(modal).toHaveTextContent("the gateway's checks are inferred from its replies, not read from its logs");
   });
 
   it('shows nothing until /api/info answers, then the right mode (a Real lab never flashes MOCK)', async () => {
@@ -56,6 +59,15 @@ describe('Real-or-mock modal', () => {
     expect((await screen.findByTestId('mode-modal')).getAttribute('data-mode')).toBe('real');
   });
 
+  it('shows nothing when /api/info fails (no source): never a MOCK label for a mode that is not known', async () => {
+    const base = global.fetch.getMockImplementation();
+    global.fetch.mockImplementation(async (url, init) => (String(url).includes('/api/info') ? mockJson(500, {}) : base(url, init)));
+    render(<App />);
+    await screen.findByRole('heading', { name: /federated agents/i });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('mode-modal')).toBeNull();
+  });
+
   it('a dismissed MOCK stays closed for the session; switching to Real shows REAL', async () => {
     render(<App />);
     fireEvent.click(await screen.findByTestId('mode-modal-ok'));
@@ -66,10 +78,10 @@ describe('Real-or-mock modal', () => {
   });
 
   it('with no host in /api/info the REAL line still reads true (falls back to PingFederate and the configured host)', () => {
-    expect(modeLines(null).real).toBe('The token is minted by PingFederate and every call goes to the Privilege gateway at the configured host. The client secret stays on the server and is never sent to the browser.');
+    expect(modeLines(null).real).toBe('The token is minted by PingFederate and every gateway call goes to the Privilege gateway at the configured host. The client secret stays on the server and is never sent to the browser; the Direct path is mock-only, and the gateway\'s checks are inferred from its replies, not read from its logs.');
   });
 
-  it('the simulation banner is gone in both modes; no .sim-banner paragraph carries the simulation text', async () => {
+  it('no simulation banner in either mode; no .sim-banner paragraph carries the simulation text', async () => {
     for (const i of [MOCK_INFO, REAL_INFO]) {
       info = i;
       render(<App />);

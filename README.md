@@ -9,8 +9,9 @@ platform** (PingFederate, Kubernetes, GitHub Actions, any OIDC issuer). It holds
 registered JWKS, matches issuer/audience/required claims, enforces the agent key's
 grant, and forwards the token unchanged to the backend (**Pass Agent Token**).
 
-Mock mode runs the identical check chain in-process (zero outbound calls,
-netguard-proven). Real mode (owner-configured) drives the actual SE PingFederate
+Mock mode runs the identical check chain in-process (zero outbound calls from Mock runs,
+netguard-proven; the one exception is the Real button's connection check, which calls the
+PingFederate you enter). Real mode (owner-configured) drives the actual SE PingFederate
 and Privilege gateway.
 
 ## What the page shows
@@ -41,14 +42,14 @@ docker compose up --build
 ```
 
 ## Modes
-- **Mock** (default): in-process IdP + gateway + MCP backend; netguard asserts zero outbound.
+- **Mock** (default): in-process IdP + gateway + MCP backend; netguard asserts zero outbound from Mock runs (the Real form's connection check is tagged Real and is the one call out).
 - **Real** (owner-run): the same four steps against the real PingFederate and the real
   Privilege gateway. Click **Run through Privilege (Real)**. The first time, a small form asks for the
   gateway URL, the PingFederate URL, the client ID and the client secret. **Connect and run** checks the
   client against PingFederate first (a wrong secret is named and nothing is saved), saves the connection,
   switches to Real and runs all four steps. After that the button just runs. The secret is saved in a
   mode-600 file on the `wi-real-config` Docker volume (`/data`), so it survives a restart; it is never in the
-  repo, the image, the browser, an API response or a log. **Forget the saved connection** removes it. If the
+  repo, the image or a log, and the browser and API responses never carry the full secret. **Forget the saved connection** removes it. If the
   volume cannot be written the connection is kept in memory for that run and the page says so.
   Once saved, the page shows only `Client secret: •••••• saved (ends …abcd)` (the last 4 characters, and none
   for a secret shorter than 16); **Change** reopens the form, where a blank secret keeps the saved one.
@@ -62,7 +63,7 @@ docker compose up --build
   - Not connected → the Mode menu's Real option is disabled and `POST /api/mode {"source":"real"}`
     answers 409 naming what is missing.
   - The server mints the token (`client_credentials`, `audience=<agent app URL>`), calls
-    `<gateway>/<app>/mcp` with it, and calls the passthrough app's `whoami`. The client secret
+    `<gateway>/<app>/mcp` with it, and calls the passthrough app's `whoami`. The full client secret
     and the real token never reach the browser: the page gets an opaque handle and the decoded claims.
   - Step 3 compares the claims the backend reports with the ones minted, so "token unchanged"
     is checked, not assumed.

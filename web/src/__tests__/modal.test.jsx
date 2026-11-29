@@ -1,6 +1,6 @@
 // The Real-or-mock modal: MOCK or REAL with this lab's own line, held until /api/info answers (and never shown if it fails), and back on a mode switch.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, cleanup, fireEvent, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import App, { modeLines } from '../App.jsx';
 
@@ -29,19 +29,19 @@ describe('Real-or-mock modal', () => {
     expect(modal.textContent).toMatch(/^MOCK/);
     expect(modal).toHaveTextContent('The IdP, gateway and MCP backend are in-process mocks and the tokens are mock-issued and labelled, so Mock runs call no real system.');
     // POST /api/real/connect calls the real PingFederate whatever the mode, so the Mock line names it
-    expect(modal).toHaveTextContent("The one exception is the Real button's connection check, which calls PingFederate when you submit it.");
+    expect(modal).toHaveTextContent("The one exception is the connection check on the Real button's form, which sends the client ID and secret you enter to that PingFederate when you submit it.");
     fireEvent.click(screen.getByTestId('mode-modal-ok'));
     expect(screen.queryByTestId('mode-modal')).toBeNull();
   });
 
-  it('Real on load: says REAL and names the real hosts and that the secret is never sent back to the browser', async () => {
+  it('Real on load: says REAL and names the real hosts and that the browser never gets the full secret', async () => {
     info = REAL_INFO;
     render(<App />);
     const modal = await screen.findByTestId('mode-modal');
     expect(modal).toHaveAttribute('data-mode', 'real');
     expect(modal.textContent).toMatch(/^REAL/);
     expect(modal).toHaveTextContent('The token is minted by pf.example.com and every gateway call goes to the Privilege gateway at gw.example.com.');
-    expect(modal).toHaveTextContent('the client secret is never sent back to the browser');
+    expect(modal).toHaveTextContent('the browser never gets the full client secret');
     // What stays simulated in Real: the Direct path is mock-only (the server answers 409), and the gateway's per-check breakdown is inferred
     expect(modal).toHaveTextContent('The Direct path is mock-only');
     expect(modal).toHaveTextContent("the gateway's checks are inferred from its replies, not read from its logs");
@@ -65,7 +65,8 @@ describe('Real-or-mock modal', () => {
     global.fetch.mockImplementation(async (url, init) => (String(url).includes('/api/info') ? mockJson(500, {}) : base(url, init)));
     render(<App />);
     await screen.findByRole('heading', { name: /federated agents/i });
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => expect(global.fetch.mock.calls.some(([u]) => String(u).includes('/api/info'))).toBe(true));
+    await act(async () => {}); // let the failed answer render
     expect(screen.queryByTestId('mode-modal')).toBeNull();
   });
 
@@ -78,8 +79,29 @@ describe('Real-or-mock modal', () => {
     expect(screen.getByTestId('mode-modal')).toHaveTextContent(/pf\.example\.com.*gw\.example\.com/);
   });
 
+  it('switching to Real shows REAL only once /api/info has answered: never REAL with the fallback host text', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByTestId('mode-modal-ok'));
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const base = global.fetch.getMockImplementation();
+    global.fetch.mockImplementation(async (url, init) => {
+      const out = base(url, init); // /api/mode flips the mock's info to Real here
+      if (String(url).includes('/api/info')) await gate;
+      return out;
+    });
+    fireEvent.change(await screen.findByTestId('mode-select'), { target: { value: 'real' } });
+    await waitFor(() => expect(global.fetch.mock.calls.filter(([u]) => String(u).includes('/api/info')).length).toBeGreaterThan(1));
+    await act(async () => {});
+    expect(screen.queryByTestId('mode-modal')).toBeNull();
+    release();
+    const modal = await screen.findByTestId('mode-modal');
+    expect(modal).toHaveAttribute('data-mode', 'real');
+    expect(modal).toHaveTextContent(/pf\.example\.com.*gw\.example\.com/);
+  });
+
   it('with no host in /api/info the REAL line still reads true (falls back to PingFederate and the configured host)', () => {
-    expect(modeLines(null).real).toBe('The token is minted by PingFederate and every gateway call goes to the Privilege gateway at the configured host. The Direct path is mock-only, the gateway\'s checks are inferred from its replies, not read from its logs, and the client secret is never sent back to the browser.');
+    expect(modeLines(null).real).toBe('The token is minted by PingFederate and every gateway call goes to the Privilege gateway at the configured host. The Direct path is mock-only, the gateway\'s checks are inferred from its replies, not read from its logs, and the browser never gets the full client secret.');
   });
 
   it('no simulation banner in either mode; no .sim-banner paragraph carries the simulation text', async () => {

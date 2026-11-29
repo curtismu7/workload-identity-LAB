@@ -48,7 +48,7 @@ beforeEach(() => {
 describe('Workload Identity Lab', () => {
   it('renders the flow with the Mock modal and no simulation banner', async () => {
     render(<App />);
-    expect(await screen.findByTestId('mode-modal')).toHaveTextContent(/in-process mocks.*Mock runs call no real system.*Real button's connection check, which calls PingFederate/);
+    expect(await screen.findByTestId('mode-modal')).toHaveTextContent(/in-process mocks.*Mock runs call no real system.*connection check on the Real button's form, which sends the client ID and secret you enter to that PingFederate/);
     expect(screen.queryByTestId('sim-banner')).toBeNull();
     expect(screen.getByRole('heading', { name: /federated agents/i })).toBeTruthy();
   });
@@ -82,7 +82,7 @@ describe('Workload Identity Lab', () => {
     expect(await screen.findByRole('heading', { name: /show it in privilege/i })).toBeTruthy();
     expect(screen.getByTestId('console-map')).toHaveTextContent(/required claims/i);
     expect(screen.getByTestId('proof-log-line')).toHaveTextContent('workload token accepted for key');
-    expect(screen.getByTestId('proof-mock-note')).toHaveTextContent(/nothing leaves this page/i);
+    expect(screen.getByTestId('proof-mock-note')).toHaveTextContent(/never reach Privilege/i);
     expect(screen.getByTestId('proof-mock-note')).toHaveTextContent('Click Run through Privilege (Real)');
   });
 

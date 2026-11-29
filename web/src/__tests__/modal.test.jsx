@@ -22,27 +22,28 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('Real-or-mock modal', () => {
-  it('Mock: says MOCK with the lab facts (in-process mocks, no real system called, tokens labelled) and Got it closes it', async () => {
+  it('Mock: says MOCK with the lab facts (in-process mocks, no real system called by Mock runs, tokens labelled, the connection-check exception) and Got it closes it', async () => {
     render(<App />);
     const modal = await screen.findByTestId('mode-modal');
     expect(modal).toHaveAttribute('data-mode', 'mock');
     expect(modal.textContent).toMatch(/^MOCK/);
-    expect(modal).toHaveTextContent('The IdP, gateway and MCP backend on this page are in-process mocks; no real system is called.');
-    expect(modal).toHaveTextContent('Mock-issued tokens are labelled.');
+    expect(modal).toHaveTextContent('The IdP, gateway and MCP backend are in-process mocks and the tokens are mock-issued and labelled, so Mock runs call no real system.');
+    // POST /api/real/connect calls the real PingFederate whatever the mode, so the Mock line names it
+    expect(modal).toHaveTextContent("The one exception is the Real button's connection check, which calls PingFederate when you submit it.");
     fireEvent.click(screen.getByTestId('mode-modal-ok'));
     expect(screen.queryByTestId('mode-modal')).toBeNull();
   });
 
-  it('Real on load: says REAL and names the real hosts and that the secret stays on the server', async () => {
+  it('Real on load: says REAL and names the real hosts and that the secret is never sent back to the browser', async () => {
     info = REAL_INFO;
     render(<App />);
     const modal = await screen.findByTestId('mode-modal');
     expect(modal).toHaveAttribute('data-mode', 'real');
     expect(modal.textContent).toMatch(/^REAL/);
     expect(modal).toHaveTextContent('The token is minted by pf.example.com and every gateway call goes to the Privilege gateway at gw.example.com.');
-    expect(modal).toHaveTextContent('The client secret stays on the server and is never sent to the browser');
+    expect(modal).toHaveTextContent('the client secret is never sent back to the browser');
     // What stays simulated in Real: the Direct path is mock-only (the server answers 409), and the gateway's per-check breakdown is inferred
-    expect(modal).toHaveTextContent('the Direct path is mock-only');
+    expect(modal).toHaveTextContent('The Direct path is mock-only');
     expect(modal).toHaveTextContent("the gateway's checks are inferred from its replies, not read from its logs");
   });
 
@@ -78,7 +79,7 @@ describe('Real-or-mock modal', () => {
   });
 
   it('with no host in /api/info the REAL line still reads true (falls back to PingFederate and the configured host)', () => {
-    expect(modeLines(null).real).toBe('The token is minted by PingFederate and every gateway call goes to the Privilege gateway at the configured host. The client secret stays on the server and is never sent to the browser; the Direct path is mock-only, and the gateway\'s checks are inferred from its replies, not read from its logs.');
+    expect(modeLines(null).real).toBe('The token is minted by PingFederate and every gateway call goes to the Privilege gateway at the configured host. The Direct path is mock-only, the gateway\'s checks are inferred from its replies, not read from its logs, and the client secret is never sent back to the browser.');
   });
 
   it('no simulation banner in either mode; no .sim-banner paragraph carries the simulation text', async () => {

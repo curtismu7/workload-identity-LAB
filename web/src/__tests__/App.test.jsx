@@ -48,7 +48,7 @@ beforeEach(() => {
 describe('Workload Identity Lab', () => {
   it('renders the flow with the Mock modal and no simulation banner', async () => {
     render(<App />);
-    expect(await screen.findByTestId('mode-modal')).toHaveTextContent(/in-process mocks; no real system is called/);
+    expect(await screen.findByTestId('mode-modal')).toHaveTextContent(/in-process mocks.*Mock runs call no real system.*Real button's connection check, which calls PingFederate/);
     expect(screen.queryByTestId('sim-banner')).toBeNull();
     expect(screen.getByRole('heading', { name: /federated agents/i })).toBeTruthy();
   });

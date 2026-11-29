@@ -56,8 +56,8 @@ const DirectWhoamiPane = ({ response }) => {
 
 // The Real-or-mock modal's lines. REAL names the real hosts and what stays simulated: the Direct path is mock-only, and the real gateway's per-check breakdown is inferred (server/src/trace.js), not read from its logs.
 export const modeLines = (info) => ({
-  mock: 'The IdP, gateway and MCP backend on this page are in-process mocks; no real system is called. Mock-issued tokens are labelled.',
-  real: `The token is minted by ${info?.real?.pfHost || 'PingFederate'} and every gateway call goes to the Privilege gateway at ${info?.real?.gatewayHost || 'the configured host'}. The client secret stays on the server and is never sent to the browser; the Direct path is mock-only, and the gateway's checks are inferred from its replies, not read from its logs.`,
+  mock: "The IdP, gateway and MCP backend are in-process mocks and the tokens are mock-issued and labelled, so Mock runs call no real system. The one exception is the Real button's connection check, which calls PingFederate when you submit it.",
+  real: `The token is minted by ${info?.real?.pfHost || 'PingFederate'} and every gateway call goes to the Privilege gateway at ${info?.real?.gatewayHost || 'the configured host'}. The Direct path is mock-only, the gateway's checks are inferred from its replies, not read from its logs, and the client secret is never sent back to the browser.`,
 });
 
 export default function App() {

@@ -14,11 +14,11 @@ then enforces the agent key's grant and forwards the token to the backend (Pass 
 - Doctor: `npm run doctor`; Reset: `npm run reset` or POST /api/reset
 
 ## Modes (rule 19)
-Mock (default, zero outbound, netguard-proven) / Real (owner-only). The page's "Run through Privilege (Real)"
+Mock (default, zero outbound from Mock runs, netguard-proven; the one call out is the connection check below) / Real (owner-only). The page's "Run through Privilege (Real)"
 button connects: the form posts to /api/real/connect, which checks the client at PingFederate (as Real, so it is
 tagged Real in netguard), then saves WI_REAL_* to /data/real-connection.json (mode 600, the `wi-real-config` volume;
 server/src/realStore.js). A complete saved connection wins over the app .env (see .env.example, the alternative);
-not connected -> 409 naming the missing ones. The secret is never in any response, log or the browser.
+not connected -> 409 naming the missing ones. The full secret is never in any response, log or the browser (/api/info returns only its last 4 characters, and none for a secret under 16).
 Real mints a real PingFederate token and
 calls the real gateway server-side (server/src/realGateway.js); the secret and the real token
 never reach the browser (the one exception is the opt-in demo flag `WI_SHOW_REAL_TOKEN=1`, off by default, which shows the minted token in step 1). Netguard tags each attempt with its mode, so Real runs never count

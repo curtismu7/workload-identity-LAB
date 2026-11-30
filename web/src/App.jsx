@@ -8,6 +8,7 @@ import JsonPane from './components/JsonPane.jsx';
 import JwtBox from './components/JwtBox.jsx';
 import GatewayTrace from './components/GatewayTrace.jsx';
 import RunObservability from './run-observability/RunObservability.jsx';
+import ModeModal from './mode-modal/ModeModal.jsx';
 
 const api = async (path, body, extraHeaders = {}) => {
   const res = await fetch(path, body === undefined
@@ -52,6 +53,12 @@ const DirectWhoamiPane = ({ response }) => {
   if (!backendClaims) return null;
   return <JsonPane value={backendClaims.receivedClaims || backendClaims} testId="direct-whoami-claims" label="what the direct backend received" hot={CLAIMS_HOT} />;
 };
+
+// The Real-or-mock modal's lines. REAL names the real hosts and what stays simulated: the Direct path is mock-only, and the real gateway's per-check breakdown is inferred (server/src/trace.js), not read from its logs.
+export const modeLines = (info) => ({
+  mock: "The IdP, gateway and MCP backend are in-process mocks and the tokens are mock-issued and labelled, so Mock runs call no real system. The one exception is the connection check on the Real button's form, which sends the client ID and secret you enter to that PingFederate when you submit it.",
+  real: `The token is minted by ${info?.real?.pfHost || 'PingFederate'} and every gateway call goes to the Privilege gateway at ${info?.real?.gatewayHost || 'the configured host'}. The Direct path is mock-only, the gateway's checks are inferred from its replies, not read from its logs, and the browser never gets the full client secret.`,
+});
 
 export default function App() {
   const [info, setInfo] = useState(null);
@@ -340,11 +347,6 @@ export default function App() {
         </TopMenu>
       </header>
       <main className="lab-main">
-        <div className="sim-banner" data-testid="sim-banner">
-          {mode === 'mock'
-            ? 'SIMULATED — the IdP, gateway and MCP backend on this page are in-process mocks; no real system is called. Mock-issued tokens are labelled.'
-            : `REAL — the token is minted by ${info?.real?.pfHost || 'PingFederate'} and every call goes to the Privilege gateway at ${info?.real?.gatewayHost || 'the configured host'}. The client secret stays on the server and is never sent to the browser.`}
-        </div>
         <h1>Federated agents: workload identity through the gateway</h1>
         <p className="lab-lead">
           The agent holds <strong>no gateway secret</strong>. Its own identity platform vouches for it
@@ -636,7 +638,7 @@ export default function App() {
                 </p>
               ) : (
                 <p className="muted" data-testid="proof-mock-note">
-                  In Mock mode nothing leaves this page, so these runs leave nothing in Privilege. Click{' '}
+                  In Mock mode the four steps never reach Privilege, so these runs leave nothing in it. Click{' '}
                   <strong>Run through Privilege (Real)</strong> to send the same four steps to the real gateway (the first time it
                   asks for the PingFederate client secret). The setup guide is <code>privilege/GATEWAY-WORKLOAD-IDENTITY-SETUP.md</code> in AI-DEMO2.
                 </p>
@@ -645,6 +647,7 @@ export default function App() {
           </div>
         </section>
       </main>
+      <ModeModal mode={info?.source ?? null} lines={modeLines(info)} storageKey="wi-mode" />
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talkSteps} />
     </>
   );

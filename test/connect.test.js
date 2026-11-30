@@ -10,6 +10,7 @@ import path from 'node:path';
 import { createApp } from '../server/src/app.js';
 import { getMode } from '../server/src/mode.js';
 import { forgetConnection } from '../server/src/realStore.js';
+import { report as netguardReport, assertMockZeroOutbound } from '../server/src/netguard.js';
 import { stop, startVerified } from './test-helpers.js';
 
 const SECRET = 'fake-client-secret-DO-NOT-LEAK';
@@ -23,8 +24,10 @@ async function withApp(fn, { configDir } = {}) {
   process.env.WI_CONFIG_DIR = dir;
   forgetConnection();
   const seen = [];
-  const pf = await listen((req, res) => {
+  const ctl = { hold: null }; // set to a promise to keep PingFederate's answer waiting (a check that is still in flight)
+  const pf = await listen(async (req, res) => {
     seen.push({ auth: req.headers.authorization, mode: getMode() }); // the mode while PingFederate is being called
+    if (ctl.hold) await ctl.hold;
     const ok = req.headers.authorization === `Basic ${Buffer.from(`pf-client:${SECRET}`).toString('base64')}`;
     res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
     res.end(JSON.stringify(ok ? { access_token: 'opaque-reference-token', token_type: 'Bearer' } : { error: 'invalid_client', error_description: 'bad credentials' }));
@@ -43,7 +46,7 @@ async function withApp(fn, { configDir } = {}) {
   const get = async (p) => { const r = await fetch(base + p); return { status: r.status, text: await r.text() }; };
   const form = (over = {}) => ({ gatewayUrl: 'http://127.0.0.1:9', pfUrl: url(pf), clientId: 'pf-client', clientSecret: SECRET, ...over });
   try {
-    await fn({ post, get, json, form, seen, dir, file: path.join(dir, 'real-connection.json') });
+    await fn({ base, post, get, json, form, seen, ctl, dir, file: path.join(dir, 'real-connection.json') });
   } finally {
     await post('/api/mode', { source: 'mock' });
     forgetConnection();
@@ -80,7 +83,7 @@ test('connect checks the client at PingFederate, saves it mode 600, and the secr
     assert.equal(r.status, 200);
     assert.equal(json(r).persisted, true);
     assert.equal(seen.length, 1);
-    assert.equal(seen[0].mode, 'real', 'the check is an outbound call: it must be tagged Real, never counted against Mock');
+    assert.equal(seen[0].mode, 'mock', 'the check does not flip the process-wide mode: other requests keep reading it');
     assert.equal(getMode(), 'mock', 'connecting does not switch the page to Real by itself');
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).WI_REAL_CLIENT_SECRET, SECRET);
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
@@ -207,5 +210,86 @@ test('the page learns only that a secret is saved and its last 4 characters; a b
     const blank = await post('/api/real/connect', form({ clientSecret: '' }));
     assert.equal(blank.status, 400);
     assert.match(json(blank).message, /client secret/);
+  });
+});
+
+// The connection check must not borrow the process-wide mode: a check that is still waiting on PingFederate used to
+// leave the whole server in Real (other requests, the page's own choice, /api/info).
+const waitFor = async (cond) => { for (let i = 0; i < 400 && !cond(); i++) await new Promise(r => setTimeout(r, 5)); assert.ok(cond(), 'condition never became true'); };
+const gate = () => { let open; const p = new Promise(r => { open = r; }); return { p, open }; };
+
+test('while a connection check is in flight the mode stays Mock: info says mock, a Mock token request is mock and never reaches PingFederate', async () => {
+  await withApp(async ({ post, get, json, form, seen, ctl }) => {
+    const g = gate(); ctl.hold = g.p;
+    const connecting = post('/api/real/connect', form());
+    await waitFor(() => seen.length === 1);
+    assert.equal(json(await get('/api/info')).source, 'mock', '/api/info must not say Real while the check runs');
+    assert.equal(getMode(), 'mock');
+    const t = await post('/api/idp/token', { scope: 'openid' });
+    assert.equal(t.status, 200, 'a Mock request mints a Mock token (no saved connection: the Real branch would answer 409)');
+    assert.match(json(t).labelled, /mock-issued/);
+    assert.equal(seen.length, 1, 'the Mock token request must not reach PingFederate');
+    const gw = await post('/api/gateway/federated-agent/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.notEqual(json(gw).error, 'real_not_configured', 'the gateway door answers from the mock too');
+    g.open();
+    assert.equal((await connecting).status, 200);
+    assert.equal(getMode(), 'mock');
+  });
+});
+
+test('two overlapping connection checks leave the mode as it was (Mock stays Mock, Real stays Real)', async () => {
+  await withApp(async ({ post, form, seen, ctl }) => {
+    for (const start of ['mock', 'real']) {
+      if (start === 'real') assert.equal((await post('/api/mode', { source: 'real' })).status, 200);
+      seen.length = 0;
+      const g = gate(); ctl.hold = g.p;
+      const a = post('/api/real/connect', form());
+      const b = post('/api/real/connect', form());
+      await waitFor(() => seen.length === 2);
+      g.open();
+      assert.deepEqual([(await a).status, (await b).status], [200, 200]);
+      assert.equal(getMode(), start);
+    }
+  });
+});
+
+test("a mode the user picks while a check is in flight is not overwritten when the check ends", async () => {
+  await withApp(async ({ post, form, seen, ctl }) => {
+    assert.equal((await post('/api/real/connect', form())).status, 200);
+    assert.equal((await post('/api/mode', { source: 'real' })).status, 200);
+    seen.length = 0;
+    const g = gate(); ctl.hold = g.p;
+    const connecting = post('/api/real/connect', form());
+    await waitFor(() => seen.length === 1);
+    assert.equal(getMode(), 'real');
+    assert.equal((await post('/api/mode', { source: 'mock' })).status, 200);
+    g.open();
+    assert.equal((await connecting).status, 200);
+    assert.equal(getMode(), 'mock', "the user's choice of Mock stands");
+  });
+});
+
+test('the check is labelled Real for netguard without touching the mode, and Mock stays at zero outbound', async () => {
+  await withApp(async ({ post, form }) => {
+    // A non-loopback name: netguard counts the lookup (a bind address is not an outbound call). It does not resolve, so the check fails, which is all this needs.
+    const r = await post('/api/real/connect', form({ pfUrl: 'https://pf-check.invalid:8443' }));
+    assert.equal(r.status, 502);
+    const mine = netguardReport().filter(a => a.host === 'pf-check.invalid');
+    assert.ok(mine.length >= 1, 'the check made a lookup');
+    assert.ok(mine.every(a => a.mode === 'real'), 'and it is labelled Real');
+    assert.equal(getMode(), 'mock');
+    assert.deepEqual(assertMockZeroOutbound(), { attempts: 0, ok: true });
+  });
+});
+
+test('malformed JSON to /api/real/connect is a short JSON error that does not echo the body', async () => {
+  await withApp(async ({ base }) => {
+    const r = await fetch(`${base}/api/real/connect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: `{"clientSecret": "${SECRET}" oops` });
+    const text = await r.text();
+    assert.equal(r.status, 400);
+    assert.match(r.headers.get('content-type'), /application\/json/);
+    assert.equal(JSON.parse(text).error, 'bad_json');
+    assert.ok(!text.includes(SECRET), 'the pasted body is not echoed back');
+    assert.ok(!/at .*node_modules|SyntaxError/.test(text), 'no stack trace');
   });
 });

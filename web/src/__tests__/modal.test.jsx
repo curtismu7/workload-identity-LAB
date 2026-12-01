@@ -71,15 +71,19 @@ describe('Real-or-mock modal', () => {
   });
 
   it('a dismissed MOCK stays closed for the session; switching to Real shows REAL', async () => {
+    // The shared TopMenu only calls onChange when Real is offered; surface that availability
+    // up front so the click reaches the mode endpoint (the lab remains in Mock until clicked).
+    info = { ...MOCK_INFO, realAvailable: true };
     render(<App />);
     fireEvent.click(await screen.findByTestId('mode-modal-ok'));
     expect(screen.queryByTestId('mode-modal')).toBeNull();
-    fireEvent.change(await screen.findByTestId('mode-select'), { target: { value: 'real' } });
+    fireEvent.click(await screen.findByTestId('mode-real'));
     await waitFor(() => expect(screen.getByTestId('mode-modal')).toHaveAttribute('data-mode', 'real'));
     expect(screen.getByTestId('mode-modal')).toHaveTextContent(/pf\.example\.com.*gw\.example\.com/);
   });
 
   it('switching to Real shows REAL only once /api/info has answered: never REAL with the fallback host text', async () => {
+    info = { ...MOCK_INFO, realAvailable: true };
     render(<App />);
     fireEvent.click(await screen.findByTestId('mode-modal-ok'));
     let release;
@@ -90,7 +94,7 @@ describe('Real-or-mock modal', () => {
       if (String(url).includes('/api/info')) await gate;
       return out;
     });
-    fireEvent.change(await screen.findByTestId('mode-select'), { target: { value: 'real' } });
+    fireEvent.click(await screen.findByTestId('mode-real'));
     await waitFor(() => expect(global.fetch.mock.calls.filter(([u]) => String(u).includes('/api/info')).length).toBeGreaterThan(1));
     await act(async () => {});
     expect(screen.queryByTestId('mode-modal')).toBeNull();

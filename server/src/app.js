@@ -13,6 +13,7 @@ import { install as installNetguard, report as netguardReport, assertMockZeroOut
 import { listDiagrams, getDiagram } from './diagrams.js';
 import { callUpstream } from './upstream.js';
 import { directCall, DIRECT_ONLY_TOOLS } from './directDoor.js';
+import { mountShelfRoute } from './shelfLink.js';
 
 // Rule 23: every /api route's upstream errors map to structured JSON.
 const jsonError = (res, code, message, status = 502) => res.status(status).json({ error: code, message });
@@ -20,7 +21,7 @@ const jsonError = (res, code, message, status = 502) => res.status(status).json(
 installNetguard();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp() {
+export function createApp({ env = process.env } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
@@ -63,6 +64,10 @@ export function createApp() {
   });
 
   app.get('/api/health', (req, res) => res.json({ ok: true, contract: 'demo-health/1', app: 'workload-identity-lab' }));
+  // GET /api/shelf: the Demo Shelf URL for the header's Shelf link (shared/shelf-link-server; SHELF_URL, null when unset).
+  const shelf = express.Router();
+  mountShelfRoute(shelf, { env });
+  app.use('/api', shelf);
   app.get('/api/info', (req, res) => {
     const cfg = realConfig();
     res.json({

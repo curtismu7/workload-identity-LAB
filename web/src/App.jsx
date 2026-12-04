@@ -338,6 +338,7 @@ export default function App() {
           mode={{ value: mode, onChange: switchMode, realAvailable: info?.realAvailable, realHint: 'Click “Run through Privilege (Real)” on the page to connect first' }}
           theme={{ value: theme, onChange: setTheme }}
           talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((v) => !v) }}
+          shelf={{ credentials: "same-origin" }}
           fontSize={{ value: fontSize, onChange: setFontSize }}
           help={{ href: 'https://github.com/curtismu7/workload-identity-LAB#readme' }}
           version="v0.1.0"

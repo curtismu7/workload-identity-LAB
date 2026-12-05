@@ -14,7 +14,7 @@ export function install() {
   dns.lookup = function patched(host, ...rest) {
     // A bind address (0.0.0.0/localhost/127.x) is not an outbound call.
     const isBind = ['0.0.0.0', 'localhost', '::1'].includes(host) || /^127\./.test(String(host));
-    if (!isBind) attempts.push({ host, at: Date.now(), mode: tagStore.getStore() ?? getMode() });
+    if (!isBind && !grace.get(host)) attempts.push({ host, at: Date.now(), mode: tagStore.getStore() ?? getMode() });
     return origLookup.call(dns, host, ...rest);
   };
 }
@@ -22,4 +22,11 @@ export function report() { return attempts.slice(); }
 export function assertMockZeroOutbound() {
   const n = attempts.filter(a => a.mode === 'mock').length;
   return { attempts: n, ok: n === 0 };
+}
+// Allow one host for one request (Real's model call): increment a grace counter, return a release.
+// A host on the grace list is not recorded as an attempt while the counter is above zero.
+const grace = new Map();
+export function allowHost(host) {
+  grace.set(host, (grace.get(host) || 0) + 1);
+  return () => { const n = (grace.get(host) || 1) - 1; if (n <= 0) grace.delete(host); else grace.set(host, n); };
 }

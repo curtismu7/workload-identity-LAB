@@ -9,6 +9,7 @@ import JwtBox from './components/JwtBox.jsx';
 import GatewayTrace from './components/GatewayTrace.jsx';
 import RunObservability from './run-observability/RunObservability.jsx';
 import ModeModal from './mode-modal/ModeModal.jsx';
+import ChatPanel from './ChatPanel.jsx';
 
 const api = async (path, body, extraHeaders = {}) => {
   const res = await fetch(path, body === undefined
@@ -371,6 +372,8 @@ export default function App() {
         </p>
         {error && <div className="lab-error" role="alert" data-testid="mode-error">{error}</div>}
         {notice && <div className="sim-banner" role="note" data-testid="mint-notice">{notice}</div>}
+
+        <ChatPanel mode={mode} />
 
         <section className="wi-grid">
           <div className="duo">

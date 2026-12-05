@@ -4,14 +4,24 @@
 // grant and answers tools/list or tools/call(whoami).
 // Every call also returns `decisions`: the gateway's checks in order, each with the evidence
 // it used, so the page can show what the gateway decided (not just the outcome).
-import { jwks, verifyJwt, MOCK_ISSUER, MOCK_AUDIENCE } from './keys.js';
+// The door holds one registered identity PER ISSUER (ping, aws-sts, aws-eks); the run's Issuer
+// choice says which identity this door expects, and the token's `iss` must match it. A token
+// minted by another issuer fails at the issuer check — the misconfiguration the lab teaches.
+import { jwks, verifyJwt } from './keys.js';
+import { ISSUERS, getIssuer, DEFAULT_ISSUER } from './issuers.js';
 
-const IDENTITY = {
+// One registered identity per issuer. Required claims per issuer: Ping pins act.sub and
+// client_id; the AWS ones pin sub (the role ARN / the service account). The check order
+// below stays the same for every issuer.
+export const IDENTITIES = ISSUERS.map(i => ({
+  id: i.id,
   name: 'demo-federated-agent',
-  issuer: MOCK_ISSUER,
-  audience: MOCK_AUDIENCE,
-  requiredClaims: { 'act.sub': 'demo-agent-1', client_id: 'demo-agent-1' },
-};
+  issuer: i.issuer,
+  audience: i.aud,
+  requiredClaims: i.id === 'ping'
+    ? { 'act.sub': 'demo-agent-1', client_id: 'demo-agent-1' }
+    : { sub: i.sub },
+}));
 
 const GRANT_TOOLS = ['ListIndexTool', 'SearchIndexTool', 'CountTool'];
 
@@ -20,7 +30,12 @@ const CHECKS = [['signature', 'Signature'], ['issuer', 'Issuer'], ['audience', '
 const labelOf = (id) => CHECKS.find(([k]) => k === id)?.[1] ?? id;
 const decision = (id, label, outcome, evidence) => ({ id, label, outcome, basis: 'checked', evidence });
 
-export function validateWorkloadToken(token) {
+// The identity registered on this door for the issuer the run chose (default: Ping, as today).
+function identityFor(issuerId) {
+  return IDENTITIES.find(i => i.id === (issuerId || DEFAULT_ISSUER)) || IDENTITIES[0];
+}
+
+export function validateWorkloadToken(token, { issuerId } = {}) {
   const checks = [];
   const pass = (id, evidence) => checks.push(decision(id, labelOf(id), 'pass', evidence));
   const reject = (id, detail, log) => {
@@ -29,11 +44,15 @@ export function validateWorkloadToken(token) {
     return { ok: false, stage: id, detail, log, checks: [...checks, ...notReached] };
   };
 
-  const v = verifyJwt(token, jwks());
+  const IDENTITY = identityFor(issuerId);
+  // The signature is checked against every registered issuer's keys — a real gateway holds a
+  // key set per registered identity and tries the one the token names; here the sets are small
+  // and in-process. The issuer check below then pins WHICH issuer's identity must match.
+  const v = verifyJwt(token, { keys: ISSUERS.flatMap(i => jwks(i.id).keys) });
   if (!v.ok) return reject('signature', v.reason, `workload token rejected: ${v.reason}`);
   pass('signature', 'verifies against the registered JWKS');
   const c = v.payload;
-  if (c.iss !== IDENTITY.issuer) return reject('issuer', `iss ${c.iss} != ${IDENTITY.issuer}`, 'workload token rejected: issuer mismatch');
+  if (c.iss !== IDENTITY.issuer) return reject('issuer', `iss ${c.iss} != ${IDENTITY.issuer} (this door expects ${IDENTITY.id})`, 'workload token rejected: issuer mismatch');
   pass('issuer', `iss ${c.iss} is the registered issuer`);
   if (c.aud !== IDENTITY.audience) return reject('audience', `aud ${c.aud} != ${IDENTITY.audience}`, 'workload token rejected: audience mismatch');
   pass('audience', `aud ${c.aud} is this door`);
@@ -50,12 +69,13 @@ export function validateWorkloadToken(token) {
     ok: true,
     claims: c,
     checks,
+    identityId: IDENTITY.id,
     log: `workload token accepted for key ${IDENTITY.name} issuer=${c.iss} subject=${c.sub}`,
   };
 }
 
-export function mcpCall(token, body) {
-  const v = validateWorkloadToken(token);
+export function mcpCall(token, body, { issuerId } = {}) {
+  const v = validateWorkloadToken(token, { issuerId });
   if (!v.ok) {
     return {
       http: 401,
@@ -64,6 +84,7 @@ export function mcpCall(token, body) {
       decisions: [...v.checks, decision('grant', 'Grant', 'skipped', 'not reached: the token was refused')],
     };
   }
+  const IDENTITY = identityFor(issuerId);
   const method = body?.method;
   if (method === 'tools/list') {
     return {
@@ -101,4 +122,4 @@ export function mcpCall(token, body) {
   };
 }
 
-export const gatewayMeta = { identity: IDENTITY.name, grantTools: GRANT_TOOLS, door: '/federated-agent/mcp', authMode: 'Pass Agent Token' };
+export const gatewayMeta = { identity: 'demo-federated-agent', grantTools: GRANT_TOOLS, door: '/federated-agent/mcp', authMode: 'Pass Agent Token' };

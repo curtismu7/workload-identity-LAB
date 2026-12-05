@@ -34,6 +34,15 @@ const newRunId = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.random
 const MOCK_SCOPE = 'openid federated:read whoami:read';
 const DIRECT_ONLY_TOOLS = ['GrantAdminTool', 'DeleteAllTool'];
 
+// The Mock issuer choices: ping is today's mock PingFederate and the default. Real mode hides
+// the select entirely (see the real-only line below).
+const ISSUER_OPTIONS = [
+  { id: 'ping', name: 'Ping (mock PingFederate)' },
+  { id: 'aws-sts', name: 'AWS IAM outbound federation' },
+  { id: 'aws-eks', name: 'AWS EKS service account' },
+];
+const DEFAULT_ISSUER = 'ping';
+
 const CONNECTION_NOTE = {
   saved: "The secret is saved on this lab's Docker volume and is never sent to the browser.",
   memory: "The volume cannot be written, so the secret is kept in memory for this run only.",
@@ -76,6 +85,7 @@ export default function App() {
   const [mode, setModeState] = useState('mock');
   const [scope, setScope] = useState(MOCK_SCOPE);
   const [corrupt, setCorrupt] = useState('');
+  const [issuerId, setIssuerId] = useState(DEFAULT_ISSUER);
   const [claims, setClaims] = useState(null);
   const [token, setToken] = useState(null);
   const [tokenHeld, setTokenHeld] = useState(false); // Real mode: the token stays on the server
@@ -98,6 +108,10 @@ export default function App() {
   const [connectError, setConnectError] = useState('');
   const [record, setRecord] = useState(null); // this run's record (rule 27), read back from the server
   const [recordError, setRecordError] = useState('');
+
+  // The chosen issuer's registered fields, for the console-map table (8). The /api/info answer
+  // carries one summary per mock issuer; before it loads, the Ping defaults are shown.
+  const chosenIssuer = info?.idp?.issuers?.find(i => i.id === (mode === 'real' ? 'ping' : issuerId)) || null;
 
   const loadRuns = useCallback(async () => {
     const { json } = await api('/api/runs');
@@ -214,7 +228,7 @@ export default function App() {
     };
     try {
       // Step 1: mint
-      const mint = await api('/api/idp/token', { scope: scopeToUse, corrupt: corrupt || undefined }, idOnly);
+      const mint = await api('/api/idp/token', { scope: scopeToUse, corrupt: corrupt || undefined, issuer: issuerId || undefined }, idOnly);
       began = mint.status === 200 || mint.json.run_began === true;
       if (mint.status !== 200) {
         // Real mode: PingFederate (or the config) said no. Name it and stop; there is no token to send.
@@ -233,13 +247,13 @@ export default function App() {
         // The ungoverned lane: the same token, straight to the backend.
         const d = await api('/api/direct/backend/mcp',
           { jsonrpc: '2.0', id: 1, method: 'tools/list' },
-          { authorization: `Bearer ${mint.json.token}` });
+          { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined });
         setDirectResult({ status: d.status, json: d.json });
         await logRun('2 direct tools/list', d.status === 200,
           d.status === 200 ? `direct backend accepted: ${d.json._meta?.log}` : `refused (${d.json._meta?.stage}): ${d.json._meta?.detail}`);
         const dw = await api('/api/direct/backend/mcp',
           { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'whoami', arguments: {} } },
-          { authorization: `Bearer ${mint.json.token}` });
+          { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined });
         setDirectWhoami({ status: dw.status, json: dw.json });
         await logRun('3 direct whoami', dw.status === 200, dw.status === 200 ? 'direct backend answered with the token claims as presented' : 'refused');
         return;
@@ -247,7 +261,7 @@ export default function App() {
       // Step 2: gateway tools/list
       const gw = await api('/api/gateway/federated-agent/mcp',
         { jsonrpc: '2.0', id: 1, method: 'tools/list' },
-        { authorization: `Bearer ${mint.json.token}`, ...stepHeaders('gateway-tools-list') });
+        { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined, ...stepHeaders('gateway-tools-list') });
       setGatewayResult({ status: gw.status, json: gw.json });
       addTrace(2, 'Gateway check: tools/list', gw);
       await logRun('2 tools/list', gw.status === 200, gw.status === 200
@@ -256,7 +270,7 @@ export default function App() {
       // Step 3: whoami passthrough
       const w = await api('/api/gateway/federated-rs/mcp',
         { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'whoami', arguments: {} } },
-        { authorization: `Bearer ${mint.json.token}`, ...stepHeaders('gateway-passthrough') });
+        { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined, ...stepHeaders('gateway-passthrough') });
       setWhoami({ status: w.status, json: w.json });
       addTrace(3, 'Pass Agent Token: whoami', w);
       const verdict = w.json?._meta?.unchanged; // Real mode: true/false/null, from comparing the claims
@@ -269,7 +283,7 @@ export default function App() {
       // Step 4: control
       const c = await api('/api/gateway/federated-agent/mcp',
         { jsonrpc: '2.0', id: 3, method: 'tools/list' },
-        { authorization: 'Bearer garbage-token-not-real', ...stepHeaders('gateway-control') });
+        { authorization: 'Bearer garbage-token-not-real', 'x-run-issuer': issuerId || undefined, ...stepHeaders('gateway-control') });
       setControl(c.status);
       addTrace(4, 'Control: garbage bearer', c);
       await logRun('4 control', c.status === 401, `garbage bearer -> ${c.status}`);
@@ -289,7 +303,7 @@ export default function App() {
       if (kind === 'tampered') {
         const mint = await api('/api/idp/token', { scope, corrupt: 'signature' });
         if (mint.status !== 200) { setError('Could not mint the tampered token'); return; }
-        const r = await api('/api/direct/backend/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { authorization: `Bearer ${mint.json.token}` });
+        const r = await api('/api/direct/backend/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined });
         setBreakResult(prev => ({ ...prev, tampered: { status: r.status, json: r.json } }));
         await logRun('break: tampered token', r.status === 401, r.status === 401
           ? `direct backend refused it at ${r.json._meta?.stage}: ${r.json._meta?.detail}`
@@ -297,7 +311,7 @@ export default function App() {
       } else {
         const mint = await api('/api/idp/token', { scope: 'federated:admin' });
         if (mint.status !== 200) { setError('Could not mint the escalated token'); return; }
-        const r = await api('/api/direct/backend/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'GrantAdminTool', arguments: {} } }, { authorization: `Bearer ${mint.json.token}` });
+        const r = await api('/api/direct/backend/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'GrantAdminTool', arguments: {} } }, { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined });
         setBreakResult(prev => ({ ...prev, escalated: { status: r.status, json: r.json } }));
         await logRun('break: scope escalation', true, r.status === 200
           ? 'the direct backend EXECUTED GrantAdminTool — no grant to check it against (the gateway path refuses this)'
@@ -372,8 +386,19 @@ export default function App() {
                 <option value="">None</option>
                 <option value="signature">flip a signature char</option>
                 <option value="wrong-audience">wrong audience (token manager mix-up)</option>
+                {mode === 'mock' && <option value="from-another-issuer">from another issuer</option>}
               </select>
             </div>
+            {mode === 'mock' ? (
+              <div className="field-row">
+                <label htmlFor="issuer">Issuer</label>
+                <select id="issuer" data-testid="issuer-select" value={issuerId} onChange={e => setIssuerId(e.target.value)}>
+                  {ISSUER_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+                </select>
+              </div>
+            ) : (
+              <p className="muted" data-testid="issuer-real-note">Real uses your PingFederate or PingOne profile; the AWS issuers are Mock only.</p>
+            )}
             <div className="field-row">
               <label id="path-label">Path</label>
               <div className="wi-seg" role="radiogroup" aria-labelledby="path-label">
@@ -578,7 +603,8 @@ export default function App() {
             </div>
             <p className="muted">
               Mock mode exercises the identical check order in-process: signature → issuer → audience →
-              required claims → lifetime → grant.
+              required claims → lifetime → grant. The token can come from any OIDC issuer: Ping, AWS (outbound
+              federation or EKS), Kubernetes, GitHub Actions.
             </p>
           </div>
 
@@ -600,10 +626,10 @@ export default function App() {
             <table className="lab-table" data-testid="console-map">
               <thead><tr><th>On this page</th><th>In the Privilege console</th></tr></thead>
               <tbody>
-                <tr><td>Token issuer (<code>iss</code>)</td><td>Non-Human Identity: <strong>Issuer</strong></td></tr>
-                <tr><td>The keys the signature is checked against</td><td>Key source: fetch from the IdP's <strong>JWKS URL</strong></td></tr>
-                <tr><td>Audience (<code>aud</code>)</td><td><strong>Audience</strong>, which must match the token exactly</td></tr>
-                <tr><td><code>act.sub</code> and <code>client_id</code></td><td><strong>Required claims</strong></td></tr>
+                <tr><td>Token issuer (<code>iss</code>): {chosenIssuer ? <code data-testid="console-map-issuer">{chosenIssuer.issuer}</code> : 'the IdP that minted the token'}</td><td>Non-Human Identity: <strong>Issuer</strong></td></tr>
+                <tr><td>The keys the signature is checked against{chosenIssuer && <> (<code>{chosenIssuer.jwksUrl}</code>)</>}</td><td>Key source: fetch from the IdP's <strong>JWKS URL</strong></td></tr>
+                <tr><td>Audience (<code>aud</code>): {chosenIssuer ? <code>{chosenIssuer.audience}</code> : 'the door'}</td><td><strong>Audience</strong>, which must match the token exactly</td></tr>
+                <tr><td>{chosenIssuer ? <code data-testid="console-map-claims">{Object.keys(chosenIssuer.requiredClaims).join(' + ')}</code> : <><code>act.sub</code> and <code>client_id</code></>}</td><td><strong>Required claims</strong></td></tr>
                 <tr><td><code>scope</code></td><td><strong>Permissions</strong> (<code>mcp</code>)</td></tr>
                 <tr><td>The tool list in step 2</td><td>Agent Registry: the agent's <strong>Tool Access</strong></td></tr>
                 <tr><td>Step 3, the backend sees the token unchanged</td><td>The MCP server app: <strong>Auth Mode: Pass Agent Token</strong></td></tr>

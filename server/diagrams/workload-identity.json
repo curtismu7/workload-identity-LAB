@@ -12,7 +12,7 @@
   "nodes": [
     { "id": "agent", "group": "agent", "label": "Agent" },
     { "id": "idp", "group": "idp", "label": "IdP (issuer + JWKS)" },
-    { "id": "mint", "group": "idp", "label": "client_credentials → JWT" },
+    { "id": "mint", "group": "idp", "label": "issuer mints a JWT" },
     { "id": "check", "group": "gateway", "label": "Verify: signature → iss → aud → claims" },
     { "id": "grant", "group": "gateway", "label": "Agent key grant (tools)" },
     { "id": "door", "group": "gateway", "label": "Door: Pass Agent Token" },

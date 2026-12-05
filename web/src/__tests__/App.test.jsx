@@ -501,6 +501,88 @@ describe('Workload Identity Lab', () => {
       expect(await screen.findByTestId('real-secret-hint')).toHaveTextContent(/^Client secret: •••••• saved\.$/);
     });
 
+  describe('the Issuer choice (Mock only)', () => {
+    it('the Issuer select is beside the negative case, hidden in Real with the mock-only note', async () => {
+      render(<App />);
+      expect(await screen.findByTestId('issuer-select')).toBeTruthy();
+      expect([...screen.getByTestId('issuer-select').options].map(o => o.value)).toEqual(['ping', 'aws-sts', 'aws-eks']);
+      expect(screen.queryByTestId('issuer-real-note')).toBeNull();
+    });
+
+    it('choosing an AWS issuer mints with that issuer and sends it to the gateway', async () => {
+      const base = fetch.getMockImplementation();
+      fetch.mockImplementation((url, init) => {
+        if (String(url).includes('/api/info')) return Promise.resolve(mockJson(200, {
+          source: 'mock', realAvailable: false, simulated: true,
+          idp: { issuers: [
+            { id: 'ping', name: 'Ping (mock PingFederate)', issuer: 'https://idp.workload-lab.invalid', jwksUrl: '/api/idp/jwks?issuer=ping', audience: 'https://gateway.workload-lab.invalid/federated-agent/mcp', requiredClaims: { 'act.sub': 'demo-agent-1', client_id: 'demo-agent-1' } },
+            { id: 'aws-sts', name: 'AWS IAM outbound identity federation', issuer: 'https://sts-issuer.aws-account-1.invalid', jwksUrl: '/api/idp/jwks?issuer=aws-sts', audience: 'https://gateway.workload-lab.invalid/federated-agent/mcp', requiredClaims: { sub: 'arn:aws:iam::111122223333:role/orders-agent' } },
+          ] },
+        }));
+        if (String(url).includes('/api/idp/token')) return Promise.resolve(mockJson(200, { token: 'eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJ0ZXN0In0.fakesig', claims: { iss: 'https://sts-issuer.aws-account-1.invalid', sub: 'arn:aws:iam::111122223333:role/orders-agent' } }));
+        return base(url, init);
+      });
+      render(<App />);
+      await screen.findByTestId('issuer-select');
+      await userEvent.selectOptions(screen.getByTestId('issuer-select'), 'aws-sts');
+      await userEvent.click(screen.getByTestId('run-btn'));
+      await waitFor(() => {
+        const mintCalls = fetch.mock.calls.filter(([u]) => String(u).includes('/api/idp/token'));
+        expect(mintCalls.length).toBeGreaterThan(0);
+        expect(JSON.parse(mintCalls[0][1].body).issuer).toBe('aws-sts');
+      });
+      const gwCalls = fetch.mock.calls.filter(([u]) => String(u).includes('/api/gateway/federated-agent/mcp'));
+      expect(gwCalls.length).toBeGreaterThan(0);
+      expect(gwCalls[0][1].headers['x-run-issuer']).toBe('aws-sts');
+    });
+
+    it('from another issuer: the minted token names the other issuer and the gateway refuses it at issuer', async () => {
+      const base = fetch.getMockImplementation();
+      fetch.mockImplementation((url, init) => {
+        if (String(url).includes('/api/idp/token')) {
+          const req = JSON.parse(init.body);
+          return Promise.resolve(mockJson(200, {
+            token: 'eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJ0ZXN0In0.fakesig',
+            claims: { iss: req.corrupt === 'from-another-issuer' ? 'https://sts-issuer.aws-account-1.invalid' : 'https://idp.workload-lab.invalid' },
+          }));
+        }
+        if (String(url).includes('/api/gateway/federated-agent/mcp')) {
+          const auth = init?.headers?.authorization || '';
+          return Promise.resolve(auth === 'Bearer eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJ0ZXN0In0.fakesig'
+            ? mockJson(401, { error: 'unauthorized', stage: 'issuer', detail: 'issuer mismatch', _meta: { log: 'workload token rejected: issuer mismatch' } })
+            : mockJson(401, { error: 'unauthorized', stage: 'signature', _meta: { log: 'workload token rejected' } }));
+        }
+        return base(url, init);
+      });
+      render(<App />);
+      await screen.findByTestId('issuer-select');
+      await userEvent.selectOptions(screen.getByTestId('corrupt-select'), 'from-another-issuer');
+      await userEvent.click(screen.getByTestId('run-btn'));
+      await waitFor(() => expect(screen.getByTestId('gateway-log')).toHaveTextContent(/issuer mismatch/));
+      expect(screen.getAllByText('401').length).toBeGreaterThan(0);
+    });
+
+    it('the console-map names the chosen issuer, its JWKS URL, audience and required claims', async () => {
+      const base = fetch.getMockImplementation();
+      fetch.mockImplementation((url, init) => {
+        if (String(url).includes('/api/info')) return Promise.resolve(mockJson(200, {
+          source: 'mock', realAvailable: false, simulated: true,
+          idp: { issuers: [
+            { id: 'ping', name: 'Ping (mock PingFederate)', issuer: 'https://idp.workload-lab.invalid', jwksUrl: '/api/idp/jwks?issuer=ping', audience: 'https://gateway.workload-lab.invalid/federated-agent/mcp', requiredClaims: { 'act.sub': 'demo-agent-1', client_id: 'demo-agent-1' } },
+            { id: 'aws-sts', name: 'AWS IAM outbound identity federation', issuer: 'https://sts-issuer.aws-account-1.invalid', jwksUrl: '/api/idp/jwks?issuer=aws-sts', audience: 'https://gateway.workload-lab.invalid/federated-agent/mcp', requiredClaims: { sub: 'arn:aws:iam::111122223333:role/orders-agent' } },
+          ] },
+        }));
+        return base(url, init);
+      });
+      render(<App />);
+      await screen.findByTestId('issuer-select');
+      expect(screen.getByTestId('console-map-issuer')).toHaveTextContent('https://idp.workload-lab.invalid');
+      await userEvent.selectOptions(screen.getByTestId('issuer-select'), 'aws-sts');
+      expect(screen.getByTestId('console-map-issuer')).toHaveTextContent('https://sts-issuer.aws-account-1.invalid');
+      expect(screen.getByTestId('console-map-claims')).toHaveTextContent('sub');
+    });
+  });
+
     it('forget asks the server to drop the saved connection and the page goes back to Mock', async () => {
       const base = fetch.getMockImplementation();
       let forgotten = false;

@@ -1,8 +1,9 @@
 // Mock IdP signing keys. RSA keygen only — the rulebook bans EC keygen (SIGABRT
-// on CI). The RSA pair is generated at boot for the MOCK issuer; mock-issued
+// on CI). One RSA-2048 pair per mock issuer, generated at boot; mock-issued
 // tokens are always labelled mock in the UI.
 import crypto from 'node:crypto';
 import { createPublicKey, createPrivateKey } from 'node:crypto';
+import { ISSUERS } from './issuers.js';
 
 export const MOCK_ISSUER = 'https://idp.workload-lab.invalid';
 export const MOCK_AUDIENCE = 'https://gateway.workload-lab.invalid/federated-agent/mcp';
@@ -15,20 +16,26 @@ function rsaPair() {
   return { publicKey, privateKey };
 }
 
-const { publicKey, privateKey } = rsaPair();
+// One key per issuer, made the first time it is used and kept for the life of the process.
+const pairs = new Map(ISSUERS.map(i => [i.id, rsaPair()]));
 
 function b64u(buf) { return Buffer.from(buf).toString('base64url'); }
 
-export function jwks() {
-  const jwk = publicKey.export({ format: 'jwk' });
-  return { keys: [{ kty: jwk.kty, use: 'sig', alg: 'RS256', kid: jwk.kid || 'mock-key-1', n: jwk.n, e: jwk.e }] };
+// The key set the issuer publishes: its own key only. jwks() with no argument
+// means the Ping issuer, as today.
+export function jwks(issuerId = 'ping') {
+  const def = ISSUERS.find(i => i.id === issuerId) || ISSUERS[0];
+  const pair = pairs.get(def.id);
+  const jwk = pair.publicKey.export({ format: 'jwk' });
+  return { keys: [{ kty: jwk.kty, use: 'sig', alg: 'RS256', kid: def.kid, n: jwk.n, e: jwk.e }] };
 }
 
-export function signJwt(claims, kid = 'mock-key-1') {
+export function signJwt(claims, kid = 'mock-key-1', issuerId = 'ping') {
+  const pair = pairs.get(issuerId) || pairs.get('ping');
   const header = { alg: 'RS256', kid, typ: 'JWT' };
   const payload = { iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600, ...claims };
   const input = `${b64u(JSON.stringify(header))}.${b64u(JSON.stringify(payload))}`;
-  const sig = crypto.sign('RSA-SHA256', Buffer.from(input), privateKey);
+  const sig = crypto.sign('RSA-SHA256', Buffer.from(input), pair.privateKey);
   return `${input}.${b64u(sig)}`;
 }
 

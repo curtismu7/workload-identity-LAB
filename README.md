@@ -4,7 +4,9 @@
 (workload identity) through a Privilege-style gateway.
 
 The story: an AI agent authenticates with a **JWT issued by its own identity
-platform** (PingFederate, Kubernetes, GitHub Actions, any OIDC issuer). It holds
+platform** (PingFederate, Kubernetes, GitHub Actions, any OIDC issuer — in Mock
+mode the Issuer choice mints as Ping, AWS IAM outbound federation or an AWS EKS
+service account). It holds
 **no gateway secret at all**. The gateway verifies the token against the issuer's
 registered JWKS, matches issuer/audience/required claims, enforces the agent key's
 grant, and forwards the token unchanged to the backend (**Pass Agent Token**).
@@ -23,7 +25,8 @@ and Privilege gateway.
 
 Negative cases on purpose: flip a signature char (401 at the signature stage),
 wrong audience — the classic "token served by the default token manager" mix-up
-(401 at the audience stage).
+(401 at the audience stage) — and from another issuer: an AWS-minted token
+presented where the Ping identity is expected (401 at the issuer stage).
 
 ## Run (Docker, OrbStack)
 
@@ -109,8 +112,8 @@ wrong-audience and garbage tokens refused.
 
 ## Test
 ```bash
-npm test          # node --test, 37 tests (Real mode runs against local stand-ins for PingFederate and the gateway)
-cd web && npx vitest run   # 17 tests
+npm test          # node --test, 82 tests (Real mode runs against local stand-ins for PingFederate and the gateway)
+cd web && npx vitest run   # 169 tests
 npm run doctor    # presenter checks
 npm run reset     # clear the run log
 ```

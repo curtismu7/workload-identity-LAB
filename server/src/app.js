@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { jwks, MOCK_ISSUER, MOCK_AUDIENCE } from './keys.js';
 import { mintToken, decodeUnsafe, idpMeta } from './mockIdp.js';
+import { getIssuer, isIssuerId, issuerSummaries } from './issuers.js';
 import { mcpCall, gatewayMeta, validateWorkloadToken } from './mockGateway.js';
 import { getMode, setMode } from './mode.js';
 import { realConfig, realHowTo, publicInfo, mintRealToken, holdToken, callGateway, passthroughVerdict, resolveBearer } from './realGateway.js';
@@ -78,7 +79,7 @@ export function createApp({ env = process.env } = {}) {
       realSource: connectionSource(), // 'saved' | 'memory' | 'env' | null: where the connection came from
       realForm: formDefaults(), // the three non-secret values, to prefill the Real button's form
       realSecret: secretHint(), // { set, ends: '…abcd' | null }: never the secret itself
-      idp: idpMeta, gateway: gatewayMeta,
+      idp: { ...idpMeta, issuers: issuerSummaries() }, gateway: gatewayMeta,
       simulated: getMode() !== 'real',
     });
   });
@@ -122,11 +123,19 @@ export function createApp({ env = process.env } = {}) {
     res.json({ forgotten: true, source: getMode() });
   });
 
-  // Mock IdP surface
-  app.get('/api/idp/jwks', (req, res) => res.json(jwks()));
-  app.get('/api/idp/meta', (req, res) => res.json(idpMeta));
+  // Mock IdP surface. issuer= picks the minting issuer (default ping, as today).
+  app.get('/api/idp/jwks', (req, res) => {
+    const id = req.query.issuer;
+    if (id !== undefined && !isIssuerId(id)) return res.status(400).json({ error: 'bad_issuer', message: `unknown issuer "${String(id).slice(0, 40)}"` });
+    res.json(jwks(id || undefined));
+  });
+  app.get('/api/idp/meta', (req, res) => res.json({ ...idpMeta, issuers: issuerSummaries(), issuer: req.query.issuer && isIssuerId(req.query.issuer) ? getIssuer(req.query.issuer).issuer : idpMeta.issuer }));
   app.post('/api/idp/token', async (req, res) => {
-    const { scope, resource, corrupt } = req.body || {};
+    const { scope, resource, corrupt, issuer: issuerRaw } = req.body || {};
+    const issuerId = issuerRaw === undefined ? undefined : String(issuerRaw);
+    if (issuerId !== undefined && !isIssuerId(issuerId)) return res.status(400).json({ error: 'bad_issuer', message: `unknown issuer "${issuerId.slice(0, 40)}"` });
+    const def = getIssuer(issuerId || 'ping');
+    const issuerLabel = def.name;
     const rid = req.get('x-run-id'); // set only by the page's Run flow; absent means no run
     if (getMode() === 'real') {
       // Real PingFederate. The token stays on the server; the browser gets an opaque handle + decoded claims.
@@ -151,13 +160,13 @@ export function createApp({ env = process.env } = {}) {
     }
     if (corrupt === 'wrong-audience') {
       // Simulate the classic failure: token served by the DEFAULT token manager (aud = enduser-style)
-      const t = mintToken({ scope, resource: 'https://other-system.invalid/aud' });
-      recordMint({ runId: rid, mode: 'mock', message: 'The mock IdP issued the agent a workload token' });
-      return res.json({ token: t.token, claims: t.claims, labelled: 'mock — wrong audience on purpose' });
+      const t = mintToken({ scope, resource: 'https://other-system.invalid/aud', issuerId });
+      recordMint({ runId: rid, mode: 'mock', message: `The mock IdP (${issuerLabel}) issued the agent a workload token with the wrong audience` });
+      return res.json({ token: t.token, claims: t.claims, labelled: `mock-issued ${issuerLabel} token — wrong audience on purpose` });
     }
-    const t = mintToken({ scope, resource, corrupt });
-    recordMint({ runId: rid, mode: 'mock', message: 'The mock IdP issued the agent a workload token' });
-    res.json({ token: t.token, claims: t.claims, labelled: 'mock-issued token (education: raw token shown)' });
+    const t = mintToken({ scope, resource, corrupt, issuerId });
+    recordMint({ runId: rid, mode: 'mock', message: `The mock IdP (${issuerLabel}) issued the agent a workload token` });
+    res.json({ token: t.token, claims: t.claims, labelled: `mock-issued ${issuerLabel} token (education: raw token shown)` });
   });
   app.post('/api/idp/decode', (req, res) => {
     const d = decodeUnsafe(req.body?.token);
@@ -165,7 +174,9 @@ export function createApp({ env = process.env } = {}) {
     res.json({ payload: d.payload, note: 'decode without verification — claims are not proof' });
   });
 
-  // Gateway door: the in-process mock, or (Real mode) the actual Privilege gateway
+  // Gateway door: the in-process mock, or (Real mode) the actual Privilege gateway.
+  // x-run-issuer names the identity this run registered on the door (the page's Issuer choice);
+  // absent means the default Ping identity, as every earlier call.
   app.post('/api/gateway/:app/mcp', async (req, res) => {
     const rid = req.get('x-run-id'); // absent means no run
     const step = stepFrom(req.get('x-run-step'));
@@ -190,10 +201,25 @@ export function createApp({ env = process.env } = {}) {
         return res.status(502).json({ error: e.code || 'upstream_error', message: e.message, _meta: { source: 'real', stage: e.code || 'upstream_error', detail: e.message, log: e.message, trace } });
       }
     }
-    const out = mcpCall(token, req.body);
+    let out;
+    try {
+      out = mcpCall(token, req.body, { issuerId: runIssuerId(req) });
+    } catch (e) {
+      if (e.code === 'bad_issuer') return res.status(400).json({ error: e.code, message: e.message });
+      throw e;
+    }
     recordGatewayReply({ runId: rid, mode: 'mock', step, app: req.params.app, status: out.http, body: out.body });
     res.status(out.http).json({ ...out.body, _meta: { lane: 'gateway', log: out.log, stage: out.stage, detail: out.detail, claims: out.claims, trace: mockTrace({ app: req.params.app, token, rpc: req.body, out }) } });
   });
+
+  // The run's chosen Issuer (ping | aws-sts | aws-eks): which identity this door expects. An
+  // unknown value is refused rather than silently falling back to Ping.
+  function runIssuerId(req) {
+    const raw = req.get('x-run-issuer');
+    if (raw === undefined || raw === '') return undefined;
+    if (!isIssuerId(raw)) throw Object.assign(new Error(`unknown issuer "${raw.slice(0, 40)}"`), { status: 400, code: 'bad_issuer' });
+    return raw;
+  }
 
   // The DIRECT door: the same token, straight to the MCP backend, no gateway in between.
   // The backend verifies only the JWT signature and lifetime — no audience binding, no
@@ -208,7 +234,7 @@ export function createApp({ env = process.env } = {}) {
 
   // Validate-only (what the gateway checks, step by step)
   app.post('/api/validate', (req, res) => {
-    const out = validateWorkloadToken(req.body?.token || '');
+    const out = validateWorkloadToken(req.body?.token || '', { issuerId: isIssuerId(req.body?.issuer) ? req.body.issuer : undefined });
     res.json({ accepted: out.ok, stage: out.stage, detail: out.detail, log: out.log, claims: out.claims });
   });
 

@@ -10,7 +10,7 @@ then enforces the agent key's grant and forwards the token to the backend (Pass 
 ## Run
 - `docker compose up --build` → http://127.0.0.1:7816 (lab-proxy: https://local.ping-devops.com:8443/workload-identity/)
 - Dev: `npm install`, `cd web && npm run build`, `PORT=7816 node server/src/index.js`
-- Test: `npm test` (node --test, 37 tests; Real mode is tested against local fake PF + gateway); web: `cd web && npx vitest run` (17 tests)
+- Test: `npm test` (node --test, 82 tests; Real mode is tested against local fake PF + gateway); web: `cd web && npx vitest run` (169 tests)
 - Doctor: `npm run doctor`; Reset: `npm run reset` or POST /api/reset
 
 ## Modes (rule 19)
@@ -26,11 +26,13 @@ against the Mock zero-outbound proof. `.env` stays out of the image (.dockerigno
 Toggle lives in the TopMenu; POST /api/mode switches at runtime.
 
 ## Rules that bite here
-- No EC generateKeyPairSync (rulebook); RSA only, and only for the MOCK issuer.
+- No EC generateKeyPairSync (rulebook); RSA only, and only for the MOCK issuers (one RSA-2048 key per issuer: ping, aws-sts, aws-eks in server/src/issuers.js).
 - Mock-issued tokens shown raw but labelled; no real credentials ever in the repo.
 - Loopback-only bind, Host check, same-origin writes — see server/src/app.js.
 - The vendored web/src/top-menu/* must stay byte-identical to AI-DEMO-Standalone/shared/top-menu (pin file beside it).
 - Mock mode must keep netguard attempts at 0 — test-pinned.
+- The Issuer choice is Mock only: the AWS issuer shapes (server/src/issuers.js) are read from AWS's own docs
+  but every host is .invalid/.example, and Real mode never offers them (its IdP is your PingFederate/PingOne profile).
 - The "What each layer logged" panel (web/src/run-observability/, server/src/runObservability.js, scripts/run-observability-checkPin.mjs)
   is vendored from AI-DEMO-Standalone `shared/run-observability/`: never hand-edit it; change the canonical, then re-vendor. The lab
   reads no logs, so it does not set any RUN_OBS_ variable. The only files that carry a RUN_OBS_ name are the vendored core

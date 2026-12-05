@@ -33,6 +33,8 @@ Toggle lives in the TopMenu; POST /api/mode switches at runtime.
 - Mock mode must keep netguard attempts at 0 — test-pinned.
 - The Issuer choice is Mock only: the AWS issuer shapes (server/src/issuers.js) are read from AWS's own docs
   but every host is .invalid/.example, and Real mode never offers them (its IdP is your PingFederate/PingOne profile).
+- The direct door also verifies against the run issuer's key (`x-run-issuer`), so an AWS token is accepted on the
+  ungoverned lane too — it still checks nothing but signature and lifetime (no aud binding, no claims, no grant).
 - The "What each layer logged" panel (web/src/run-observability/, server/src/runObservability.js, scripts/run-observability-checkPin.mjs)
   is vendored from AI-DEMO-Standalone `shared/run-observability/`: never hand-edit it; change the canonical, then re-vendor. The lab
   reads no logs, so it does not set any RUN_OBS_ variable. The only files that carry a RUN_OBS_ name are the vendored core

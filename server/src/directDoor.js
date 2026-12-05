@@ -1,17 +1,19 @@
 // The DIRECT door: what happens when the agent calls the MCP backend itself with the same
 // IdP token and no gateway in between. A real resource server still verifies the token it is
-// handed — so this door checks the JWT signature and lifetime — and stops there: no audience
-// binding to a gateway door, no required-claims pinning, no grant/tool filtering, no
-// Pass Agent Token semantics. Tools the gateway's grant would never expose are reachable here.
+// handed — so this door checks the JWT signature (against the run's issuer's key) and
+// lifetime — and stops there: no audience binding to a gateway door, no required-claims
+// pinning, no grant/tool filtering, no Pass Agent Token semantics. Tools the gateway's grant
+// would never expose are reachable here.
 import { jwks, verifyJwt } from './keys.js';
+import { DEFAULT_ISSUER } from './issuers.js';
 
 const GRANT_TOOLS = ['ListIndexTool', 'SearchIndexTool', 'CountTool'];
 // The gateway grant hides these; the direct backend serves whatever it has.
 export const DIRECT_ONLY_TOOLS = ['GrantAdminTool', 'DeleteAllTool'];
 const ALL_TOOLS = [...GRANT_TOOLS, ...DIRECT_ONLY_TOOLS];
 
-export function directCall(token, body) {
-  const v = verifyJwt(token, jwks());
+export function directCall(token, body, { issuerId } = {}) {
+  const v = verifyJwt(token, jwks(issuerId || DEFAULT_ISSUER));
   if (!v.ok) {
     return {
       http: 401,

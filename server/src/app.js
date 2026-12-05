@@ -222,13 +222,20 @@ export function createApp({ env = process.env } = {}) {
   }
 
   // The DIRECT door: the same token, straight to the MCP backend, no gateway in between.
-  // The backend verifies only the JWT signature and lifetime — no audience binding, no
-  // required-claims pinning, no grant/tool filtering, no Pass Agent Token distinction.
+  // The backend verifies only the JWT signature (against the run's issuer's key) and lifetime —
+  // no audience binding, no required-claims pinning, no grant/tool filtering, no Pass Agent
+  // Token distinction.
   app.post('/api/direct/:app/mcp', (req, res) => {
     const auth = String(req.headers.authorization || '');
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
     if (getMode() === 'real') return jsonError(res, 'real_not_configured', 'The direct door is a mock-only comparison path; switch to Mock mode.', 409);
-    const out = directCall(token, req.body);
+    let out;
+    try {
+      out = directCall(token, req.body, { issuerId: runIssuerId(req) });
+    } catch (e) {
+      if (e.code === 'bad_issuer') return res.status(400).json({ error: e.code, message: e.message });
+      throw e;
+    }
     res.status(out.http).json({ ...out.body, _meta: { lane: 'direct', log: out.log, stage: out.stage, claims: out.claims, directOnlyTools: DIRECT_ONLY_TOOLS } });
   });
 

@@ -125,6 +125,31 @@ test('an unknown issuer is refused on every surface that takes one', async () =>
   });
 });
 
+test('the direct door verifies against the run issuer\'s key: every issuer is accepted, still with no grant', async () => {
+  await withServer(async (base, post) => {
+    for (const def of ISSUERS) {
+      const m = await post('/api/idp/token', { issuer: def.id });
+      const d = await post('/api/direct/backend/mcp', LIST, { authorization: `Bearer ${m.json.token}`, 'x-run-issuer': def.id });
+      assert.equal(d.status, 200, `${def.id}: the direct backend should verify with its key and list tools`);
+      assert.equal(d.json.result.tools.length, 5, 'no grant on the direct lane: all 5 tools');
+    }
+    // the audience is not bound on the direct lane: an AWS token carries the door audience anyway,
+    // so prove the missing binding with the wrong-audience corrupt, which the direct door accepts
+    const w = await post('/api/idp/token', { issuer: 'aws-sts', corrupt: 'wrong-audience' });
+    const dw = await post('/api/direct/backend/mcp', LIST, { authorization: `Bearer ${w.json.token}`, 'x-run-issuer': 'aws-sts' });
+    assert.equal(dw.status, 200, 'the direct door checks signature and lifetime only, not the audience');
+  });
+});
+
+test('an unknown issuer on the direct door is a 400, never a silent fallback', async () => {
+  await withServer(async (base, post) => {
+    const m = await post('/api/idp/token', {});
+    const d = await post('/api/direct/backend/mcp', LIST, { authorization: `Bearer ${m.json.token}`, 'x-run-issuer': 'nope' });
+    assert.equal(d.status, 400);
+    assert.equal(d.json.error, 'bad_issuer');
+  });
+});
+
 test('netguard: minting for every issuer keeps Mock at zero outbound attempts', async () => {
   await withServer(async (base, post) => {
     for (const def of ISSUERS) {

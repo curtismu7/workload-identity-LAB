@@ -247,13 +247,13 @@ export default function App() {
         // The ungoverned lane: the same token, straight to the backend.
         const d = await api('/api/direct/backend/mcp',
           { jsonrpc: '2.0', id: 1, method: 'tools/list' },
-          { authorization: `Bearer ${mint.json.token}` });
+          { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined });
         setDirectResult({ status: d.status, json: d.json });
         await logRun('2 direct tools/list', d.status === 200,
           d.status === 200 ? `direct backend accepted: ${d.json._meta?.log}` : `refused (${d.json._meta?.stage}): ${d.json._meta?.detail}`);
         const dw = await api('/api/direct/backend/mcp',
           { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'whoami', arguments: {} } },
-          { authorization: `Bearer ${mint.json.token}` });
+          { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined });
         setDirectWhoami({ status: dw.status, json: dw.json });
         await logRun('3 direct whoami', dw.status === 200, dw.status === 200 ? 'direct backend answered with the token claims as presented' : 'refused');
         return;
@@ -303,7 +303,7 @@ export default function App() {
       if (kind === 'tampered') {
         const mint = await api('/api/idp/token', { scope, corrupt: 'signature' });
         if (mint.status !== 200) { setError('Could not mint the tampered token'); return; }
-        const r = await api('/api/direct/backend/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { authorization: `Bearer ${mint.json.token}` });
+        const r = await api('/api/direct/backend/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined });
         setBreakResult(prev => ({ ...prev, tampered: { status: r.status, json: r.json } }));
         await logRun('break: tampered token', r.status === 401, r.status === 401
           ? `direct backend refused it at ${r.json._meta?.stage}: ${r.json._meta?.detail}`
@@ -311,7 +311,7 @@ export default function App() {
       } else {
         const mint = await api('/api/idp/token', { scope: 'federated:admin' });
         if (mint.status !== 200) { setError('Could not mint the escalated token'); return; }
-        const r = await api('/api/direct/backend/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'GrantAdminTool', arguments: {} } }, { authorization: `Bearer ${mint.json.token}` });
+        const r = await api('/api/direct/backend/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'GrantAdminTool', arguments: {} } }, { authorization: `Bearer ${mint.json.token}`, 'x-run-issuer': issuerId || undefined });
         setBreakResult(prev => ({ ...prev, escalated: { status: r.status, json: r.json } }));
         await logRun('break: scope escalation', true, r.status === 200
           ? 'the direct backend EXECUTED GrantAdminTool — no grant to check it against (the gateway path refuses this)'

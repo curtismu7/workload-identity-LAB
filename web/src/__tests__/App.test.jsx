@@ -562,6 +562,28 @@ describe('Workload Identity Lab', () => {
       expect(screen.getAllByText('401').length).toBeGreaterThan(0);
     });
 
+    it('on the Direct path the AWS issuer is accepted too (the backend verifies with its key, still no grant)', async () => {
+      const base = fetch.getMockImplementation();
+      fetch.mockImplementation((url, init) => {
+        if (String(url).includes('/api/info')) return Promise.resolve(mockJson(200, { source: 'mock', realAvailable: false, simulated: true, idp: { issuers: [] } }));
+        if (String(url).includes('/api/idp/token')) return Promise.resolve(mockJson(200, { token: 'eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJ0ZXN0In0.fakesig', claims: { iss: 'https://sts-issuer.aws-account-1.invalid' } }));
+        if (String(url).includes('/api/direct/backend/mcp')) {
+          const method = JSON.parse(init.body).method;
+          return Promise.resolve(mockJson(200, { jsonrpc: '2.0', id: 1, result: { tools: [{ name: 'ListIndexTool' }, { name: 'SearchIndexTool' }, { name: 'CountTool' }, { name: 'GrantAdminTool' }, { name: 'DeleteAllTool' }] }, _meta: { lane: 'direct', log: 'direct backend accepted the token (signature verified) and listed all 5 tools — no grant to check' } }));
+        }
+        return base(url, init);
+      });
+      render(<App />);
+      await screen.findByTestId('issuer-select');
+      await userEvent.selectOptions(screen.getByTestId('issuer-select'), 'aws-sts');
+      await userEvent.click(screen.getByTestId('path-direct'));
+      await userEvent.click(screen.getByTestId('run-btn'));
+      await waitFor(() => expect(screen.getByTestId('direct-tool-list')).toHaveTextContent('GrantAdminTool'));
+      const calls = fetch.mock.calls.filter(([u]) => String(u).includes('/api/direct/backend/mcp'));
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls[0][1].headers['x-run-issuer']).toBe('aws-sts');
+    });
+
     it('the console-map names the chosen issuer, its JWKS URL, audience and required claims', async () => {
       const base = fetch.getMockImplementation();
       fetch.mockImplementation((url, init) => {

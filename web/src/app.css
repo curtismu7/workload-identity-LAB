@@ -133,3 +133,26 @@ body { font-size: 1.125rem; }
 .wi-handle { opacity: 0; pointer-events: none; }
 /* Arrow labels are drawn by the diagram kit (./diagram-kit): the walked arrow's label keeps this page's focus colour. */
 .wi-diagram-canvas { --dk-active: var(--focus); --dk-active-text: var(--status-info); }
+
+/* Chat panel (2026-12-05): the presenter drives the lab's flow conversationally. Tokens only (rule 30). */
+.tichat { display: flex; flex-direction: column; gap: 0.5rem; }
+.tichat__note { border: 1px solid var(--border); border-left: 3px solid var(--muted); border-radius: 8px; padding: 0.4rem 0.6rem; font-size: 0.85rem; color: var(--muted); }
+.tichat__note--sim { border-left-color: var(--muted); }
+.tichat__note--real { border-left-color: var(--status-ok); color: var(--text); }
+.tichat__log { display: flex; flex-direction: column; gap: 0.6rem; max-height: 26rem; overflow-y: auto; padding: 0.25rem 0.1rem; }
+.tichat__msg { display: grid; grid-template-columns: 3.4rem 1fr; gap: 0.5rem; align-items: start; }
+.tichat__who { font-size: 0.75rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding-top: 0.15rem; }
+.tichat__msg--you .tichat__body p { margin: 0; padding: 0.45rem 0.6rem; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
+.tichat__msg--agent .tichat__body p { margin: 0; padding: 0.45rem 0.6rem; border-radius: 10px; border: 1px solid var(--border); }
+.tichat__msg--agent.tichat__error .tichat__body p { border-color: var(--accent-deep, var(--muted)); }
+.tichat__body { min-width: 0; }
+.tichat__body p { overflow-wrap: anywhere; white-space: pre-wrap; }
+.tichat__run { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; margin-top: 0.35rem; }
+.tichat__empty { color: var(--muted); }
+.tichat__starters { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+.tichat__starter { border: 1px solid var(--border); border-radius: 999px; background: var(--control-bg); color: var(--text); padding: 0.3rem 0.7rem; font-size: 0.85rem; cursor: pointer; }
+.tichat__starter:hover { border-color: var(--status-ok); }
+.tichat__form { display: flex; gap: 0.5rem; }
+.tichat__form input { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--control-bg); color: var(--text); padding: 0.45rem 0.6rem; }
+.tichat__form input:focus-visible { outline: 2px solid var(--status-ok); outline-offset: 1px; }
+@media (max-width: 640px) { .tichat__msg { grid-template-columns: 1fr; } .tichat__log { max-height: 20rem; } }

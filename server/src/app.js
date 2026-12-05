@@ -11,6 +11,7 @@ import { connectionSource, formDefaults, saveConnection, forgetConnection, secre
 import { mockTrace, realTrace, realFailureTrace } from './trace.js';
 import { recordMint, recordGatewayReply, recordGatewayNoReply, stepFrom, recordFor, hasRun, validRunId, clearRuns } from './runLog.js';
 import { install as installNetguard, report as netguardReport, assertMockZeroOutbound, runTagged } from './netguard.js';
+import { mountChat } from './chatRoutes.js';
 import { listDiagrams, getDiagram } from './diagrams.js';
 import { callUpstream } from './upstream.js';
 import { directCall, DIRECT_ONLY_TOOLS } from './directDoor.js';
@@ -279,6 +280,7 @@ export function createApp({ env = process.env } = {}) {
 
   // Netguard evidence (mock mode must show zero outbound)
   app.get('/api/netguard', (req, res) => res.json({ ...assertMockZeroOutbound(), log: netguardReport() }));
+  mountChat(app, { getMode, env });
 
   // Serve the built SPA
   const dist = path.join(__dirname, '../../web/dist');

@@ -78,7 +78,7 @@ test('real chat: the tool mints with the IdP and calls the real gateway door wit
     assert.equal(seen.pf.length, 1);
     assert.equal(seen.pf[0].form.grant_type, 'client_credentials');
     assert.equal(seen.gw.length, 1);
-    assert.equal(seen.gw[0].url, '/pftoken/mcp');
+    assert.equal(seen.gw[0].url, '/lab-pftoken-full/mcp');
     assert.equal(seen.gw[0].auth, `Bearer ${seen.pf[0].token}`);
     assert.equal(seen.gw[0].rpc.method, 'tools/list');
     const run = json.steps[0].run;
@@ -110,7 +110,7 @@ test('real chat: a mock-only case (AWS issuer) is refused with a reason and send
   });
 });
 
-const CFG = { ok: true, agentApp: 'pftoken', idpName: 'PingFederate' };
+const CFG = { ok: true, agentApp: 'lab-pftoken-full', idpName: 'PingFederate' };
 
 test('runRealFederatedFlow: the direct door and the other-issuer fault are mock-only', async () => {
   for (const args of [{ path: 'direct' }, { corrupt: 'from-another-issuer' }, { issuer: 'aws-eks' }]) {
@@ -128,7 +128,7 @@ test('runRealFederatedFlow: an IdP refusal is a named error; a gateway refusal i
   const out = await runRealFederatedFlow({ corrupt: 'signature' }, {
     config: () => CFG,
     mint: async (cfg, o) => { assert.equal(o.corrupt, 'signature'); return { token: 't', claims: { sub: 's' } }; },
-    call: async () => ({ status: 401, body: { error: 'token_not_found' }, stage: 'token_not_found', log: 'HTTP 401 from gw/pftoken/mcp', requestId: 'r1' }),
+    call: async () => ({ status: 401, body: { error: 'token_not_found' }, stage: 'token_not_found', log: 'HTTP 401 from gw/lab-pftoken-full/mcp', requestId: 'r1' }),
   });
   assert.equal(out.status, 401);
   assert.equal(out.stage, 'token_not_found');

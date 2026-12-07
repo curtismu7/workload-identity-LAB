@@ -44,14 +44,14 @@ export function realConfig(env = effectiveEnv()) {
   const profile = IDP_PROFILES[idp];
   // 'none' switches the audience parameter off (the IdP takes the audience from the scopes' resource)
   const audienceParam = env.WI_REAL_AUDIENCE_PARAM ? (String(env.WI_REAL_AUDIENCE_PARAM).trim() === 'none' ? '' : String(env.WI_REAL_AUDIENCE_PARAM).trim()) : profile.audienceParam;
-  const agentApp = String(env.WI_REAL_AGENT_APP || 'pftoken').trim();
+  const agentApp = String(env.WI_REAL_AGENT_APP || 'lab-pftoken-full').trim();
   return {
     ok: true,
     gateway, pf,
     clientId: String(env.WI_REAL_CLIENT_ID).trim(),
     secret: env.WI_REAL_CLIENT_SECRET,
     agentApp,
-    rsApp: String(env.WI_REAL_RS_APP || 'pftoken-rs').trim(),
+    rsApp: String(env.WI_REAL_RS_APP || 'lab-pftoken-limited').trim(),
     scopes: String(env.WI_REAL_SCOPES || profile.scopes).trim(),
     idp, idpName: profile.name, tokenPath, audienceParam,
     audience: `${gateway}/${agentApp}/mcp`,

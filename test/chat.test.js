@@ -110,3 +110,22 @@ test('real with a key: meta reports configured + model, and never the key itself
     assert.ok(!JSON.stringify(meta).includes('sk-test'));
   }, { WI_ANTHROPIC_API_KEY: 'sk-test-DO-NOT-LEAK' });
 });
+
+test('Polaris settings: meta reports the Polaris model and provider, and never the agent key', async () => {
+  await withServer(async (base) => {
+    const meta = await (await fetch(`${base}/api/chat/meta`)).json();
+    assert.equal(meta.agent.configured, true);
+    assert.equal(meta.agent.model, 'anthropic.Polaris.Model.Smart.Medium');
+    assert.equal(meta.agent.provider, 'polaris');
+    assert.ok(!JSON.stringify(meta).includes('pol-DO-NOT-LEAK'));
+  }, { POLARIS_LLM_BASE_URL: 'https://gw.example/llm/custom/v1', POLARIS_LLM_VIRTUAL_KEY: 'pol-DO-NOT-LEAK' });
+});
+
+test('the chat tool runs this lab\'s federated flow and reports the door decision', async () => {
+  const { runFederatedFlow } = await import('../server/src/chatTool.js');
+  const ok = runFederatedFlow({ issuer: 'ping', path: 'gateway' });
+  assert.equal(ok.path, 'gateway');
+  assert.equal(typeof ok.status, 'number');
+  const bad = runFederatedFlow({ issuer: 'ping', corrupt: 'signature', path: 'gateway' });
+  assert.notEqual(bad.status, ok.status);
+});

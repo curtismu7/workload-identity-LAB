@@ -34,7 +34,7 @@ async function withReal(fn, { pfReply, defaultIsAgent } = {}) {
     if (refused) return res.end(JSON.stringify({ error: 'invalid_target', error_description: 'The specified resource(s) did not match any access token manager' }));
     // No audience= -> PingFederate's DEFAULT token manager answers: an opaque reference token
     // defaultIsAgent: the client's default token manager IS the agent's (the cmuir-pf test client), so the audience is right with or without audience=
-    entry.token = form.has('audience') || defaultIsAgent ? fakeJwt({ ...baseClaims, aud: form.get('audience') || `${url(gw)}/pftoken/mcp` }) : 'opaque-reference-token';
+    entry.token = form.has('audience') || defaultIsAgent ? fakeJwt({ ...baseClaims, aud: form.get('audience') || `${url(gw)}/lab-pftoken-full/mcp` }) : 'opaque-reference-token';
     return res.end(JSON.stringify({ access_token: entry.token, token_type: 'Bearer' }));
   });
   const gw = await listen(async (req, res) => {
@@ -47,11 +47,11 @@ async function withReal(fn, { pfReply, defaultIsAgent } = {}) {
       res.writeHead(401, { 'content-type': 'application/json', 'x-request-id': 'req-401' });
       return res.end(JSON.stringify({ error: 'token_not_found' }));
     }
-    if (req.url === '/pftoken/mcp') {
+    if (req.url === '/lab-pftoken-full/mcp') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'x-request-id': 'req-200' });
       return res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { tools: [{ name: 'ListIndexTool' }, { name: 'CountTool' }] } })}\n\n`);
     }
-    if (req.url === '/pftoken-rs/mcp') {
+    if (req.url === '/lab-pftoken-limited/mcp') {
       const payload = JSON.parse(Buffer.from(minted.split('.')[1], 'base64url').toString());
       res.writeHead(200, { 'content-type': 'application/json', 'x-request-id': 'req-200' });
       return res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } }));
@@ -143,13 +143,13 @@ test('the mint follows the profile: path, audience parameter and error wording',
     const env = { ...BASE, WI_REAL_PF_URL: url(idp) };
     await mintRealToken(realConfig(env));
     assert.equal(seen[0].path, '/as/token.oauth2');
-    assert.equal(seen[0].form.audience, 'https://gateway.example.com/pftoken/mcp');
+    assert.equal(seen[0].form.audience, 'https://gateway.example.com/lab-pftoken-full/mcp');
     await mintRealToken(realConfig({ ...env, WI_REAL_IDP: 'p1' }));
     assert.equal(seen[1].path, '/as/token');
     assert.equal(seen[1].form.scope, 'openid opensearch:read whoami:read');
     assert.deepEqual(Object.keys(seen[1].form).filter(k => /audience|resource/.test(k)), [], 'p1 sends no audience parameter');
     await mintRealToken(realConfig({ ...env, WI_REAL_AUDIENCE_PARAM: 'resource' }));
-    assert.equal(seen[2].form.resource, 'https://gateway.example.com/pftoken/mcp');
+    assert.equal(seen[2].form.resource, 'https://gateway.example.com/lab-pftoken-full/mcp');
     assert.ok(!('audience' in seen[2].form));
     await assert.rejects(() => mintRealToken(realConfig({ ...env, WI_REAL_IDP: 'p1', WI_REAL_TOKEN_PATH: '/fail' })),
       (e) => e.code === 'idp_refused' && /^PingOne refused the token request \(HTTP 400\): invalid_client$/.test(e.message));
@@ -163,14 +163,14 @@ test('real flow: mint -> tools/list -> whoami passthrough -> garbage control', a
     assert.equal(mint.json.held, true);
     assert.match(mint.json.token, /^wi-held-/);
     assert.equal(mint.json.claims.iss, 'https://fake-pf.test');
-    assert.equal(mint.json.claims.aud, `${gwUrl}/pftoken/mcp`);
+    assert.equal(mint.json.claims.aud, `${gwUrl}/lab-pftoken-full/mcp`);
 
     // PingFederate got the client credentials, the scope and audience=<agent app URL> (never resource=)
     const pfReq = seen.pf[0];
     assert.equal(pfReq.auth, `Basic ${Buffer.from(`pf-client:${SECRET}`).toString('base64')}`);
     assert.equal(pfReq.form.grant_type, 'client_credentials');
     assert.equal(pfReq.form.scope, 'openid whoami:read');
-    assert.equal(pfReq.form.audience, `${gwUrl}/pftoken/mcp`);
+    assert.equal(pfReq.form.audience, `${gwUrl}/lab-pftoken-full/mcp`);
     assert.ok(!('resource' in pfReq.form));
 
     // The browser never sees the secret or the real token
@@ -183,15 +183,15 @@ test('real flow: mint -> tools/list -> whoami passthrough -> garbage control', a
     assert.equal(list.status, 200);
     assert.deepEqual(list.json.result.tools.map(t => t.name), ['ListIndexTool', 'CountTool']);
     assert.equal(seen.gw[0].auth, `Bearer ${pfReq.token}`);
-    assert.equal(seen.gw[0].url, '/pftoken/mcp');
+    assert.equal(seen.gw[0].url, '/lab-pftoken-full/mcp');
     assert.equal(list.json._meta.source, 'real');
     assert.equal(list.json._meta.requestId, 'req-200');
-    assert.match(list.json._meta.log, /HTTP 200 from 127\.0\.0\.1:\d+\/pftoken\/mcp \(request req-200\)/);
+    assert.match(list.json._meta.log, /HTTP 200 from 127\.0\.0\.1:\d+\/lab-pftoken-full\/mcp \(request req-200\)/);
 
     // whoami on the passthrough app: backend saw the same claims
     const who = await post('/api/gateway/federated-rs/mcp', WHOAMI, { authorization: `Bearer ${mint.json.token}` });
     assert.equal(who.status, 200);
-    assert.equal(seen.gw[1].url, '/pftoken-rs/mcp');
+    assert.equal(seen.gw[1].url, '/lab-pftoken-limited/mcp');
     assert.equal(who.json._meta.unchanged, true);
 
     // control: a garbage bearer is forwarded as typed and the gateway refuses it
@@ -209,7 +209,7 @@ test('real trace: exact request and response, inferred decisions, and nothing se
     const list = await post('/api/gateway/federated-agent/mcp', LIST, { authorization: `Bearer ${mint.json.token}` });
     const t = list.json._meta.trace;
     assert.equal(t.source, 'real');
-    assert.match(t.request.url, /\/pftoken\/mcp$/);
+    assert.match(t.request.url, /\/lab-pftoken-full\/mcp$/);
     assert.deepEqual(t.request.body, LIST);
     assert.equal(t.request.headers.authorization, `Bearer <PingFederate JWT, ${token.length} characters, kept on the server>`);
     assert.equal(t.response.status, 200);
@@ -265,7 +265,7 @@ test('wrong-audience case where the IdP answers with the CORRECT audience anyway
     const wrong = await post('/api/idp/token', { corrupt: 'wrong-audience' });
     assert.equal(wrong.status, 200);
     assert.ok(!('audience' in seen.pf[0].form), 'the case still sends no audience parameter');
-    assert.equal(wrong.json.claims.aud, `${gwUrl}/pftoken/mcp`);
+    assert.equal(wrong.json.claims.aud, `${gwUrl}/lab-pftoken-full/mcp`);
     assert.match(wrong.json.notice, /nothing wrong was sent/);
     assert.ok(!JSON.stringify(wrong.json).includes(SECRET), 'no secret in the reply');
     assert.equal((await post('/api/idp/token', {})).json.notice, undefined, 'no notice on a normal run');
